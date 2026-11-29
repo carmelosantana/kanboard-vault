@@ -19,10 +19,10 @@ use Kanboard\Plugin\Vault\Model\VaultSettings;
 //                              refuses the whole form; then each changed setting is written through VaultSettings::set,
 //                              which audits one policy_change per change, and routes the recovery policy through
 //                              RecoveryService::setPolicy (T9: never Kanboard's generic config save).
-//   POST vault/settings/server Server sharing on (enabled=1) or off (enabled=0, confirm=1). On needs step-up (R2): an
+//   POST vault/settings/server Server sharing on (enabled=1) or off (enabled=0, confirmation=turn off). On needs step-up (R2): an
 //                              unlocked vault and the admin's vault passphrase, through the passphrase change's throttled
 //                              check (RotationService::confirmPassphrase: back-off, the IP bucket, the Argon2 slot, the
-//                              failed-guess streak and its audit). Off needs admin and CSRF only: failing closed is safe.
+//                              failed-guess streak and its audit). Off needs admin, CSRF and a typed confirmation.
 //
 // The page also lists the orphans (claim and destroy post to OrphanController) and the entries at risk, by entry id
 // only. The claim form's groups are the admin's own, decrypted only while their vault is unlocked.
@@ -30,6 +30,11 @@ use Kanboard\Plugin\Vault\Model\VaultSettings;
 // There is no "view vault" or "reset user" action here, and org recovery stays CLI only.
 class VaultSettingsController extends BaseVaultController
 {
+    public const SERVER_OFF_PHRASE = 'turn off';
+
+    private array $invalidFields = [];
+    private bool $serverOffModal = false;
+
     public const FIELDS = [
         VaultSettings::POLICY,
         'vault_hw_required',
@@ -83,6 +88,10 @@ class VaultSettingsController extends BaseVaultController
                 }
             }
             $notice = $this->request->getStringParam('vault_notice');
+            $errorFields = $this->request->getStringParam('vault_fields');
+            $invalidFields = is_string($errorFields) && $this->request->getStringParam('vault_error') === 'payload_invalid'
+                ? array_intersect(self::FIELDS, explode(',', $errorFields))
+                : [];
             $this->respond()->html($this->helper->layout->config('Vault:config/vault', [
                 'title' => t('Vault settings'),
                 'vault' => $values,
@@ -95,6 +104,7 @@ class VaultSettingsController extends BaseVaultController
                 'integrity' => AuditModel::of($this->container)->integrityFaults($this->userId()),
                 'share_expiries' => VaultSettings::SHARE_EXPIRIES,
                 'error' => $this->codeMessage('vault_error', $messages),
+                'invalid_fields' => $invalidFields,
                 'saved' => $notice === 'saved',
                 'orphan_notice' => match ($notice) {
                     'orphan_claimed' => t('The entry is yours now, re-encrypted under a new key.'),
@@ -119,15 +129,27 @@ class VaultSettingsController extends BaseVaultController
             $this->requirePostCsrf();
             $settings = new VaultSettings($this->container);
             $changes = [];
+            $this->invalidFields = [];
             foreach (self::FIELDS as $key) {
                 $raw = $this->request->getRawValue($key);
                 if ($raw === null) {
                     continue;
                 }
-                $value = VaultSettings::normalize($key, $raw);
+                try {
+                    $value = VaultSettings::normalize($key, $raw);
+                } catch (VaultException $e) {
+                    if ($e->errorCode() !== 'payload_invalid') {
+                        throw $e;
+                    }
+                    $this->invalidFields[] = $key;
+                    continue;
+                }
                 if ($value !== VaultSettings::normalize($key, $settings->get($key))) {
                     $changes[$key] = $value;
                 }
+            }
+            if ($this->invalidFields !== []) {
+                throw new VaultException('payload_invalid');
             }
             foreach ($changes as $key => $value) {
                 $settings->set($key, $value, $this->userId());
@@ -136,8 +158,25 @@ class VaultSettingsController extends BaseVaultController
         });
     }
 
+    public function serverOffConfirm(): void
+    {
+        $this->handle(function (): void {
+            $this->requireAdmin();
+            if (! ServerPrincipal::of($this->container)->isOn()) {
+                throw new VaultException('not_found');
+            }
+            $this->respond()->html($this->helper->layout->config('Vault:config/server_off_confirm', [
+                'title' => t('Turn Server sharing off'),
+                'csrf' => $this->token->getReusableCSRFToken(),
+                'phrase' => self::SERVER_OFF_PHRASE,
+            ]));
+        });
+    }
+
     public function server(): void
     {
+        $this->serverOffModal = $this->request->isAjax() && $this->request->isPost()
+            && $this->request->getRawValue('enabled') === '0' && $this->request->getRawValue('settings_modal') === '1';
         $this->handle(function (): void {
             $this->requireAdmin();
             $this->requirePostCsrf();
@@ -152,13 +191,34 @@ class VaultSettingsController extends BaseVaultController
                     sodium_memzero($sk);
                 }
                 $server->enable($this->userId());
-            } elseif ($enabled === '0' && (string) $this->request->getRawValue('confirm') === '1') {
+            } elseif ($enabled === '0' && $this->request->getRawValue('confirmation') === self::SERVER_OFF_PHRASE) {
                 $server->disable($this->userId());
+                if ($this->serverOffModal) {
+                    $this->redirectTo($this->returnRoute(), ['vault_notice' => 'saved']);
+                    return;
+                }
             } else {
                 throw new VaultException('payload_invalid');
             }
             $this->succeed([], 'saved');
         });
+    }
+
+    // Kanboard's modal client displays a fixed message on a failed AJAX form submission.
+    protected function fail(int $status, string $reason): void
+    {
+        if ($this->serverOffModal) {
+            $messages = self::messages();
+            $message = $reason === 'payload_invalid' ? t('Type “%s” to confirm.', self::SERVER_OFF_PHRASE) : ($messages[$reason] ?? $messages['failed']);
+            $this->respond()->json(['ok' => false, 'message' => $message], $status);
+            return;
+        }
+        parent::fail($status, $reason);
+    }
+
+    protected function failParams(): array
+    {
+        return $this->invalidFields === [] ? [] : ['vault_fields' => implode(',', $this->invalidFields)];
     }
 
     protected function returnRoute(): array

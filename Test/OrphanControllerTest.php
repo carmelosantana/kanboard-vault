@@ -119,19 +119,39 @@ class OrphanControllerTest extends Base
         [$e] = $this->orphan();
         $this->unlockAdmin();
         foreach (['no passphrase' => [], 'wrong passphrase' => ['passphrase' => Fixtures::WRONG_PASSPHRASE]] as $what => $body) {
-            $r = $this->post('destroy', ['entry_id' => (string) $e] + $body);
+            $r = $this->post('destroy', ['entry_id' => (string) $e, 'confirmation' => (string) $e] + $body);
             $this->assertHardened($r, $what);
             $this->assertSame([401, ['ok' => false, 'reason' => 'unlock_failed']], [$r->status, $r->json_()], $what);
             $this->assertTrue($this->entryExists($e), "$what: the entry is still there");
         }
         $this->assertSame([], $this->auditRows('orphan_destroy'));
 
-        $r = $this->post('destroy', ['entry_id' => (string) $e, 'passphrase' => self::ADMIN_PASSPHRASE]);
+        $r = $this->post('destroy', ['entry_id' => (string) $e, 'confirmation' => (string) $e, 'passphrase' => self::ADMIN_PASSPHRASE]);
         $this->assertHardened($r, 'destroy');
         $this->assertSame([200, ['ok' => true]], [$r->status, $r->json_()]);
         $this->assertFalse($this->entryExists($e));
         $this->assertCount(1, $this->auditRows('orphan_destroy'));
         $this->assertStringNotContainsString(self::ADMIN_PASSPHRASE, $r->body.implode('', $r->headers));
+    }
+
+    public function testDestroyNeedsTheExactEntryNumber(): void
+    {
+        [$entry] = $this->orphan();
+        $this->unlockAdmin();
+        $post = ['entry_id' => (string) $entry, 'passphrase' => self::ADMIN_PASSPHRASE];
+        foreach ([[], ['confirmation' => (string) ($entry + 1)], ['confirmation' => [(string) $entry]]] as $invalid) {
+            $r = $this->post('destroy', $post + $invalid);
+            $this->assertSame([400, ['ok' => false, 'reason' => 'payload_invalid']], [$r->status, $r->json_()]);
+            $this->assertTrue($this->entryExists($entry));
+        }
+        $this->assertSame([], $this->auditRows('orphan_destroy'));
+        $r = $this->post('destroy', $post + ['settings_modal' => '1']);
+        $this->assertSame(400, $r->status);
+        $this->assertArrayHasKey('message', $r->json_(), 'Kanboard can display a failed modal POST');
+        $this->assertTrue($this->entryExists($entry));
+        $r = $this->post('destroy', $post + ['confirmation' => (string) $entry, 'settings_modal' => '1']);
+        $this->assertStringEndsWith('vault_notice=orphan_destroyed', $r->headers['X-Ajax-Redirect'] ?? '');
+        $this->assertFalse($this->entryExists($entry));
     }
 
     // Minor 3 (final-wave step-up ruling): destroy's step-up is the vault passphrase alone, as for turning Server on,
@@ -153,11 +173,11 @@ class OrphanControllerTest extends Base
         sodium_memzero($sk);
         $this->assertSame(1, $hw->count(self::ADMIN));
 
-        $r = $this->post('destroy', ['entry_id' => (string) $e]);
+        $r = $this->post('destroy', ['entry_id' => (string) $e, 'confirmation' => (string) $e]);
         $this->assertSame([401, ['ok' => false, 'reason' => 'unlock_failed']], [$r->status, $r->json_()], 'no passphrase');
         $this->assertTrue($this->entryExists($e));
 
-        $r = $this->post('destroy', ['entry_id' => (string) $e, 'passphrase' => self::ADMIN_PASSPHRASE]);
+        $r = $this->post('destroy', ['entry_id' => (string) $e, 'confirmation' => (string) $e, 'passphrase' => self::ADMIN_PASSPHRASE]);
         $this->assertSame([200, ['ok' => true]], [$r->status, $r->json_()]);
         $this->assertFalse($this->entryExists($e));
     }
@@ -170,7 +190,7 @@ class OrphanControllerTest extends Base
         $sk = $this->unlockAs($this->bob, Fixtures::NEW_PASSPHRASE, 'sid-bob');
         sodium_memzero($sk);
         $claim = $this->post('claim', ['entry_id' => (string) $e, 'group_id' => (string) $adminGroup]);
-        $destroy = $this->post('destroy', ['entry_id' => (string) $e, 'passphrase' => Fixtures::NEW_PASSPHRASE]);
+        $destroy = $this->post('destroy', ['entry_id' => (string) $e, 'confirmation' => (string) $e, 'passphrase' => Fixtures::NEW_PASSPHRASE]);
         foreach (['claim' => $claim, 'destroy' => $destroy] as $what => $r) {
             $this->assertHardened($r, $what);
             $this->assertSame([403, ['ok' => false, 'reason' => 'forbidden']], [$r->status, $r->json_()], $what);
@@ -196,7 +216,7 @@ class OrphanControllerTest extends Base
         $this->assertSame([[self::ADMIN, $e, 'locked']], array_map(static fn (array $row): array => [(int) $row['actor_user_id'], (int) $row['object_id'], $row['reason']], $this->auditRows('orphan_claim_denied')));
 
         $this->unlockAdmin();
-        $r = $this->post('destroy', ['entry_id' => (string) $e, 'passphrase' => Fixtures::WRONG_PASSPHRASE]);
+        $r = $this->post('destroy', ['entry_id' => (string) $e, 'confirmation' => (string) $e, 'passphrase' => Fixtures::WRONG_PASSPHRASE]);
         $this->assertSame(401, $r->status);
         $this->assertSame([[self::ADMIN, $e, 'unlock_failed']], array_map(static fn (array $row): array => [(int) $row['actor_user_id'], (int) $row['object_id'], $row['reason']], $this->auditRows('orphan_destroy_denied')));
         $this->assertTrue($this->entryExists($e));
@@ -210,9 +230,9 @@ class OrphanControllerTest extends Base
         $this->unlockAdmin();
         $requests = [
             'claim without a token' => ['claim', ['entry_id' => (string) $e, 'group_id' => (string) $adminGroup], false, 'POST'],
-            'destroy without a token' => ['destroy', ['entry_id' => (string) $e, 'passphrase' => self::ADMIN_PASSPHRASE], false, 'POST'],
+            'destroy without a token' => ['destroy', ['entry_id' => (string) $e, 'confirmation' => (string) $e, 'passphrase' => self::ADMIN_PASSPHRASE], false, 'POST'],
             'claim as a GET' => ['claim', ['entry_id' => (string) $e, 'group_id' => (string) $adminGroup], true, 'GET'],
-            'destroy as a GET' => ['destroy', ['entry_id' => (string) $e, 'passphrase' => self::ADMIN_PASSPHRASE], true, 'GET'],
+            'destroy as a GET' => ['destroy', ['entry_id' => (string) $e, 'confirmation' => (string) $e, 'passphrase' => self::ADMIN_PASSPHRASE], true, 'GET'],
         ];
         foreach ($requests as $what => [$action, $body, $csrf, $method]) {
             $r = $this->post($action, $body, $csrf, true, $method);
@@ -265,7 +285,7 @@ class OrphanControllerTest extends Base
         $this->assertSame([403, ['ok' => false, 'reason' => 'not_allowed']], [$r->status, $r->json_()]);
         $this->assertSame($epoch, $this->epoch($e));
 
-        $r = $this->post('destroy', ['entry_id' => (string) $e, 'passphrase' => self::ADMIN_PASSPHRASE], true, false);
+        $r = $this->post('destroy', ['entry_id' => (string) $e, 'confirmation' => (string) $e, 'passphrase' => self::ADMIN_PASSPHRASE], true, false);
         $this->assertSame('/?controller=VaultSettingsController&action=index&plugin=Vault&vault_notice=orphan_destroyed', $r->headers['Location'] ?? null);
         $this->assertFalse($this->entryExists($e));
     }

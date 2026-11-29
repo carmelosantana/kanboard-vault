@@ -114,10 +114,19 @@ class Plugin extends Base
         foreach (['reserve', 'create', 'revoke', 'mine'] as $action) {
             $this->route->addRoute('vault/share/'.$action, 'VaultShareController', $action, 'Vault');
         }
+        // Harbor's float module supplies the typed-confirm styles for core modals.
+        $this->hook->on('kit:modules', static fn (string $controller, ?string $plugin): array => match ([$controller, $plugin]) {
+            ['VaultSettingsController', 'Vault'] => ['settings', 'float'],
+            ['OrphanController', 'Vault'] => ['float'],
+            default => [],
+        });
+
         // Settings → Vault (admins only; VaultSettingsController checks): the settings and the deployment checks.
         $this->route->addRoute('vault/settings', 'VaultSettingsController', 'index', 'Vault');
         $this->route->addRoute('vault/settings/save', 'VaultSettingsController', 'save', 'Vault');
         $this->route->addRoute('vault/settings/server', 'VaultSettingsController', 'server', 'Vault');
+        $this->route->addRoute('vault/settings/server/off', 'VaultSettingsController', 'serverOffConfirm', 'Vault');
+        $this->route->addRoute('vault/orphans/delete', 'OrphanController', 'deleteConfirm', 'Vault');
         $this->route->addRoute('vault/orphans/claim', 'OrphanController', 'claim', 'Vault');
         $this->route->addRoute('vault/orphans/destroy', 'OrphanController', 'destroy', 'Vault');
         $this->hook->on('template:config:sidebar', ['template' => 'Vault:config/sidebar']);

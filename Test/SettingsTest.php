@@ -5,9 +5,11 @@ require_once __DIR__.'/Support/VaultTestResponse.php';
 
 use Kanboard\Core\Http\Request;
 use Kanboard\Core\Security\Role;
+use Kanboard\Plugin\Vault\Controller\OrphanController;
 use Kanboard\Plugin\Vault\Controller\VaultSettingsController;
 use Kanboard\Plugin\Vault\Model\AuditModel;
 use Kanboard\Plugin\Vault\Model\FailedGuess;
+use Kanboard\Plugin\Vault\Model\ServerPrincipal;
 use Kanboard\Plugin\Vault\Model\VaultDb;
 use Kanboard\Plugin\Vault\Model\VaultSession;
 use Kanboard\Plugin\Vault\Model\VaultSettings;
@@ -74,7 +76,10 @@ class SettingsTest extends Base
         $this->container['request'] = new Request($this->container, $server, $get, $post, [], $cookies);
         $response = new VaultTestResponse($this->container);
         $this->container['response'] = $response;
-        (new VaultSettingsController($this->container))->$action();
+        $controller = $action === 'deleteConfirm'
+            ? new OrphanController($this->container)
+            : new VaultSettingsController($this->container);
+        $controller->$action();
         return $response;
     }
 
@@ -273,6 +278,28 @@ class SettingsTest extends Base
         $this->assertStringNotContainsString('<script', preg_replace('~<script[^>]*src="[^"]*"[^>]*></script>~', '', $body), 'no inline script');
     }
 
+    public function testNativeSaveShowsInlineCidrErrorsWithoutEchoingInput(): void
+    {
+        $invalid = '/srv/fixture-secret-path';
+        $r = $this->save(['vault_trusted_proxy_cidrs' => $invalid, 'vault_idle_timeout' => '30'], false);
+        $this->assertSame(303, $r->status);
+        $location = $r->headers['Location'];
+        $this->assertStringNotContainsString($invalid, $location);
+        parse_str(parse_url($location, PHP_URL_QUERY), $query);
+        $page = $this->call('index', 'GET', [], false, $query);
+        $this->assertStringNotContainsString($invalid, $page->body);
+        $x = $this->dom($page->body);
+        $input = $x->query('//textarea[@name="vault_trusted_proxy_cidrs" and @aria-invalid="true"]')->item(0);
+        $this->assertNotNull($input);
+        $error = $x->query('//*[@id="vault-s-proxies-error"][@data-part="error" and not(@hidden)]')->item(0);
+        $this->assertNotNull($error);
+        $this->assertStringContainsString('CIDR', $error->textContent);
+        $this->assertStringContainsString($error->getAttribute('id'), $input->getAttribute('aria-describedby'));
+        $this->assertSame('1 field needs fixing', trim($x->query('//*[@data-slot="save-bar"]//*[@data-part="state"]')->item(0)?->textContent));
+        $this->assertSame('', $this->settings()->get('vault_trusted_proxy_cidrs'));
+        $this->assertSame(15, $this->settings()->get('vault_idle_timeout'));
+    }
+
     private function server_(array $post, bool $csrf = true, ?bool $ajax = null): VaultTestResponse
     {
         return $this->call('server', 'POST', $post + ($csrf ? ['csrf_token' => $this->token()] : []), $ajax);
@@ -331,30 +358,48 @@ class SettingsTest extends Base
             $this->assertStringNotContainsString(Fixtures::PASSPHRASE, $out);
         }
 
-        // The page: on, the configured key path read-only, the off form with its confirm.
+        $group = $this->store()->createGroup($this->bob, null, ['name' => Fixtures::GROUP_NAME]);
+        $entry = $this->store()->createEntry($this->bob, $group, Fixtures::entry(Fixtures::ENTRY_TITLE));
+        $this->grants()->grantServer($this->bob, $entry, ['CveHunter'], ['password'], null, null, $this->skFor($this->bob, Fixtures::BOB_PASSPHRASE));
+        $grants = fn (): int => $this->countRows('SELECT COUNT(*) FROM vault_grants WHERE grantee_id = ?', [ServerPrincipal::ID]);
+
+        // Off requires the literal phrase, admin and CSRF. It works with the vault locked.
+        $this->jar->sets = [];
+        foreach ([[], ['confirm' => '1'], ['confirmation' => 'wrong', 'confirm' => '1'], ['confirmation' => ['turn off']]] as $invalid) {
+            $r = $this->server_(['enabled' => '0'] + $invalid);
+            $this->assertSame([400, ['ok' => false, 'reason' => 'payload_invalid']], [$r->status, $r->json_()]);
+            $this->assertTrue($on());
+            $this->assertSame(1, $grants());
+            $this->assertFileExists($this->keyPath);
+        }
+        $off = ['enabled' => '0', 'confirmation' => 'turn off'];
+        $this->assertSame(403, $this->server_($off, false)->status, 'off without CSRF');
+        $this->loginAs($this->bob);
+        $this->assertSame(403, $this->server_($off)->status, 'off as a non-admin');
+        $this->assertSame(403, $this->call('serverOffConfirm')->status, 'confirmation as a non-admin');
+        $this->assertTrue($on());
+        $this->assertSame(1, $grants());
+        $this->loginAs(self::ADMIN);
         $x = $this->dom($this->call('index')->body);
         $this->assertSame('on', $x->query('//*[@data-vault-server-state]')->item(0)?->getAttribute('data-vault-server-state'));
-        $path = $x->query('//input[@data-vault-server-key-path]')->item(0);
-        $this->assertSame([$this->keyPath, true], [$path?->getAttribute('value'), $path?->hasAttribute('readonly')]);
-        $off = $x->query('//form[@data-vault-form="server"]')->item(0);
-        $this->assertStringContainsString('action=server', $off?->getAttribute('action'));
-        $this->assertSame(1, $x->query('.//input[@name="confirm"][@value="1"][@required]', $off)->length, 'the off confirm');
-        $this->assertSame(1, $x->query('.//input[@name="enabled"][@value="0"]', $off)->length);
-
-        // Off: the confirm is required; admin and CSRF only, so it works with the vault locked.
-        $this->jar->sets = [];
-        $r = $this->server_(['enabled' => '0']);
-        $this->assertSame([400, ['ok' => false, 'reason' => 'payload_invalid']], [$r->status, $r->json_()], 'off without confirm');
-        $this->assertTrue($on());
-        $this->assertSame(403, $this->server_(['enabled' => '0', 'confirm' => '1'], false)->status, 'off without CSRF');
-        $this->assertTrue($on());
-        $this->loginAs($this->bob);
-        $this->assertSame(403, $this->server_(['enabled' => '0', 'confirm' => '1'])->status, 'off as a non-admin');
-        $this->assertTrue($on());
-        $this->loginAs(self::ADMIN);
-        $r = $this->server_(['enabled' => '0', 'confirm' => '1'], true, false);
-        $this->assertStringEndsWith('vault_notice=saved', $r->headers['Location'] ?? '', 'native off: back to the page');
+        $this->assertSame($this->keyPath, $x->query('//code[@data-vault-server-key-path]')->item(0)?->textContent);
+        $confirm = $this->call('serverOffConfirm');
+        $this->assertHardened($confirm, 'off confirmation');
+        $x = $this->dom($confirm->body);
+        $form = $x->query('//form[@method="post" and contains(@action,"action=server")]')->item(0);
+        $this->assertNotNull($form);
+        $this->assertSame(1, $x->query('.//input[@name="confirmation"][@required]', $form)->length);
+        $this->assertSame(1, $x->query('.//input[@name="enabled"][@value="0"]', $form)->length);
+        $this->assertStringContainsString('turn off', $form->textContent);
+        $this->assertTrue($this->container['token']->validateReusableCSRFToken($x->query('.//input[@name="csrf_token"]/@value', $form)->item(0)?->nodeValue));
+        $r = $this->server_(['enabled' => '0', 'settings_modal' => '1', 'confirmation' => 'wrong']);
+        $this->assertSame(400, $r->status);
+        $this->assertArrayHasKey('message', $r->json_(), 'Kanboard can display a failed modal POST');
+        $this->assertSame(1, $grants());
+        $r = $this->server_($off + ['settings_modal' => '1']);
+        $this->assertStringEndsWith('vault_notice=saved', $r->headers['X-Ajax-Redirect'] ?? '', 'modal off: back to the page');
         $this->assertFalse($on());
+        $this->assertSame(0, $grants());
         $this->assertCount(2, $this->auditRows('policy_change'));
 
         // Off, the page offers the on form with the passphrase field.
@@ -431,14 +476,20 @@ class SettingsTest extends Base
             $this->assertStringNotContainsString($secret, $body);
         }
 
-        // The destroy form: POST to orphans/destroy with the CSRF token, the entry id and a step-up passphrase input.
-        $destroy = $x->query('//form[@data-vault-form="orphan-destroy"]')->item(0);
+        // The admin opens a confirmation for this entry before posting its number and passphrase.
+        $this->assertSame(1, $x->query('//a[contains(@href, "action=deleteConfirm") and contains(@href, "entry_id='.$orphan.'")]')->length);
+        $this->assertSame(404, $this->call('deleteConfirm', 'GET', [], false, ['entry_id' => (string) $atRisk])->status);
+        $confirm = $this->call('deleteConfirm', 'GET', [], false, ['entry_id' => (string) $orphan]);
+        $this->assertHardened($confirm, 'orphan confirmation');
+        $xConfirm = $this->dom($confirm->body);
+        $destroy = $xConfirm->query('//form[@data-vault-form="orphan-destroy"]')->item(0);
         $this->assertSame('post', $destroy?->getAttribute('method'));
         $this->assertStringContainsString('action=destroy', $destroy->getAttribute('action'));
         $this->assertStringContainsString('controller=OrphanController', $destroy->getAttribute('action'));
-        $this->assertSame((string) $orphan, $x->query('.//input[@name="entry_id"]/@value', $destroy)->item(0)?->nodeValue);
-        $this->assertTrue($this->container['token']->validateReusableCSRFToken($x->query('.//input[@name="csrf_token"]/@value', $destroy)->item(0)?->nodeValue));
-        $in = $x->query('.//input[@name="passphrase"]', $destroy)->item(0);
+        $this->assertSame((string) $orphan, $xConfirm->query('.//input[@name="entry_id"]/@value', $destroy)->item(0)?->nodeValue);
+        $this->assertSame(1, $xConfirm->query('.//input[@name="confirmation"][@required]', $destroy)->length);
+        $this->assertTrue($this->container['token']->validateReusableCSRFToken($xConfirm->query('.//input[@name="csrf_token"]/@value', $destroy)->item(0)?->nodeValue));
+        $in = $xConfirm->query('.//input[@name="passphrase"]', $destroy)->item(0);
         $this->assertSame(['password', 'off', 'true'], [$in?->getAttribute('type'), $in?->getAttribute('autocomplete'), $in?->getAttribute('data-lpignore')]);
         $this->assertTrue($in->hasAttribute('data-1p-ignore') && $in->hasAttribute('data-bwignore'), 'A9');
 
@@ -546,6 +597,6 @@ class SettingsTest extends Base
         $x = $this->dom($body);
         $this->assertSame(0, $x->query('//form[@data-vault-form="orphan-claim"]')->length);
         $this->assertSame(1, $x->query('//*[@data-vault-no-claim="'.$e.'"]')->length);
-        $this->assertSame(1, $x->query('//form[@data-vault-form="orphan-destroy"]')->length);
+        $this->assertSame(1, $x->query('//a[contains(@href, "action=deleteConfirm")]')->length);
     }
 }
