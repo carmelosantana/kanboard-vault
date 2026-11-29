@@ -58,7 +58,8 @@ class PassphraseInputsTest extends TestCase
             'vault/security.php#vault-current', 'vault/security.php#vault-rotate-passphrase', 'vault/security.php#vault-recovery-passphrase',
             'vault/export.php#vault-export-passphrase', 'vault/export.php#vault-new-passphrase', 'vault/hwkeys.php#vault-hw-passphrase',
             'vault/onetime_dialog.php#vault-ot-pass', 'share/show.php#vault-reveal-passphrase', 'vault/import.php#vault-import-password',
-            'vault/edit.php#vault-e-password'] as $want) {
+            'vault/edit.php#vault-e-password', 'config/vault.php#vault-s-server-passphrase',
+            'config/orphan_delete_confirm.php#vault-orphan-passphrase'] as $want) {
             $this->assertContains($want, $where, "the scan finds $want");
         }
         $this->assertGreaterThanOrEqual(20, count($inputs));

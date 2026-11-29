@@ -323,10 +323,6 @@
     color: var(--destructive, #b94a48);
 }
 
-.vault-readonly dt {
-    font-weight: 600;
-}
-
 /* The one-time share page: a standalone page outside Kanboard's layout (Template/share/show.php). */
 .vault-reveal-page {
     margin: 0;
