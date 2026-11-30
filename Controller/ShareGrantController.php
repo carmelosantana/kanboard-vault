@@ -16,7 +16,8 @@ use Kanboard\Plugin\Vault\Model\VaultException;
 //
 //   vault/sharing   {type, id}                       → {grants: [{grantee_id, name, kind, permission, expires_at}],
 //                                                        candidates: [{id, name, kind}], covered_entries (group),
-//                                                        server: {available}}
+//                                                        server: {available},
+//                                                        server_target: {available, eligible_consumers, live, consumers} (eligible group)}
 //                     the Server grant (grantee -1)   → {grantee_id: -1, name, kind: server, permission, consumers,
 //                                                        fields, rate_per_hour, rate_burst}
 //   vault/grant-server {id, consumers, fields[], custom_fields, rate_per_hour?, rate_burst?}
@@ -73,9 +74,18 @@ class ShareGrantController extends BaseVaultController
             if ($type === 'group') {
                 $targets = new ServerTarget($this->container);
                 if ($targets->eligible($id)) {
+                    $live = $targets->live($id);
+                    $plugins = isset($this->container['pluginLoader']) ? $this->pluginLoader->getPlugins() : [];
+                    $eligible = array_values(array_filter(
+                        array_keys($plugins),
+                        static fn ($name): bool => $name !== 'Vault' && ServerGrant::validConsumer($name)
+                    ));
+                    sort($eligible, SORT_STRING);
                     $target = ['server_target' => [
                         'available' => $serverOn,
-                        'consumers' => ServerGrant::decodeList($targets->live($id)['consumers'] ?? null),
+                        'eligible_consumers' => $eligible,
+                        'live' => $live !== null,
+                        'consumers' => ServerGrant::decodeList($live['consumers'] ?? null),
                     ]];
                 }
             }
@@ -132,12 +142,6 @@ class ShareGrantController extends BaseVaultController
                 sodium_memzero($sk);
             }
         });
-    }
-
-    // The target controls use the sharing dialog's template as a same-origin script resource.
-    public function serverTargetScript(): void
-    {
-        $this->respond()->js($this->template->render('Vault:vault/share_dialog', ['serverTargetScript' => true]));
     }
 
     public function designateServerTarget(): void

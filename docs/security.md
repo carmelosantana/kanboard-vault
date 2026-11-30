@@ -70,6 +70,13 @@ buffer nothing else shares, and it is zeroed (`sodium_memzero`) when the `Secret
 The key file is stricter than Matinee's `KeyStore`, which follows path components and repairs a loose mode with
 `chmod`. Dropping that repair is a follow-up in Matinee.
 
+The audit log records changes to a group's Server target with the owner ID, group ID, consumer names and a correlation ID.
+
+| Audit action | When recorded |
+|---|---|
+| `server_target_grant` | The owner designates a target or changes its consumer list. |
+| `server_target_revoke` | The owner revokes the target. |
+
 ### Metadata leakage
 
 These are stored in plaintext, by design:

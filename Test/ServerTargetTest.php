@@ -3,9 +3,13 @@ require_once 'tests/units/Base.php';
 require_once __DIR__.'/Support/ServerFixture.php';
 
 use Kanboard\Plugin\Vault\Model\AgentVault;
+use Kanboard\Plugin\Vault\Model\AuditModel;
+use Kanboard\Plugin\Vault\Model\Correlation;
+use Kanboard\Plugin\Vault\Model\ServerGrant;
 use Kanboard\Plugin\Vault\Model\ServerTarget;
 use Kanboard\Plugin\Vault\Test\Support\Fixtures;
 use KanboardTests\units\Base;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class ServerTargetTest extends Base
 {
@@ -16,6 +20,7 @@ class ServerTargetTest extends Base
     protected function setUp(): void
     {
         parent::setUp();
+        $this->container['vaultAudit'] = fn () => new AuditModel($this->container, 'human', 'ui', $this->clock());
         $this->setUpAgents();
         $this->setUpServer();
         $this->groupId = $this->store()->createGroup($this->alice, null, ['name' => 'Credentials']);
@@ -28,7 +33,7 @@ class ServerTargetTest extends Base
         parent::tearDown();
     }
 
-    public function testDesignateChecksServerOwnershipAndConsumers(): void
+    public function testDesignateChecksServerAndOwnership(): void
     {
         $targets = new ServerTarget($this->container, $this->clock());
         $aliceSk = $this->aliceSk();
@@ -39,9 +44,6 @@ class ServerTargetTest extends Base
         $this->grants()->grant($this->alice, 'group', $this->groupId, $this->bob, 'edit', null, $aliceSk);
         $bobSk = $this->skFor($this->bob, Fixtures::BOB_PASSPHRASE);
         $this->assertVaultError('not_found', fn () => $targets->designate($this->bob, $this->groupId, ['Chandler'], $bobSk));
-        foreach ([[], ['invalid name'], [0 => 'Chandler', 2 => 'Deploy'], [42]] as $invalid) {
-            $this->assertVaultError('payload_invalid', fn () => $targets->designate($this->alice, $this->groupId, $invalid, $aliceSk));
-        }
         $this->assertNull($targets->live($this->groupId));
         $this->assertSame([], $this->auditRows('server_target_grant'));
 
@@ -51,6 +53,28 @@ class ServerTargetTest extends Base
             (int) $live['group_id'], (int) $live['owner_id'], (int) $live['created_by'], (int) $live['created_at'], $live['revoked_at'], $live['consumers'],
         ]);
         $this->assertTargetAudit('server_target_grant');
+    }
+
+    public static function invalidConsumers(): array
+    {
+        return [
+            'empty' => [[]],
+            'invalid name' => [['invalid name']],
+            'sparse list' => [[0 => 'Chandler', 2 => 'Deploy']],
+            'non-string name' => [[42]],
+            'too many' => [array_map(static fn (int $i): string => 'Plugin'.$i, range(0, ServerGrant::MAX_CONSUMERS))],
+        ];
+    }
+
+    /** @dataProvider invalidConsumers */
+    #[DataProvider('invalidConsumers')]
+    public function testDesignateRefusesInvalidConsumers(array $consumers): void
+    {
+        $targets = new ServerTarget($this->container, $this->clock());
+        $this->enableServer();
+        $this->assertVaultError('payload_invalid', fn () => $targets->designate($this->alice, $this->groupId, $consumers, $this->aliceSk()));
+        $this->assertNull($targets->live($this->groupId));
+        $this->assertSame([], $this->auditRows('server_target_grant'));
     }
 
     public function testAgentGroupCannotBeDesignated(): void
@@ -94,5 +118,7 @@ class ServerTargetTest extends Base
         $this->assertSame([$this->alice, 'group', $this->groupId], [
             (int) $rows[0]['actor_user_id'], $rows[0]['object_type'], (int) $rows[0]['object_id'],
         ]);
+        $this->assertSame(Correlation::id(), $rows[0]['correlation_id']);
+        $this->assertSame(['human', 'ui'], [$rows[0]['actor_kind'], $rows[0]['via']]);
     }
 }

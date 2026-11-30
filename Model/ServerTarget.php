@@ -19,7 +19,7 @@ class ServerTarget extends Base
         try {
             (new VaultLock($this->container))->exclusive(function () use ($ownerId, $groupId, $consumers, $ownerSk): void {
                 $db = new VaultDb($this->container);
-                $actorKind = $this->requirePermission($db, $ownerId, $groupId, $ownerSk);
+                $this->requirePermission($db, $ownerId, $groupId, $ownerSk);
                 if (! ServerPrincipal::of($this->container)->isOn()) {
                     throw new VaultException('server_off');
                 }
@@ -39,7 +39,10 @@ class ServerTarget extends Base
                 } else {
                     $db->execute('UPDATE vault_server_targets SET consumers = ? WHERE id = ?', [$allowed, (int) $record['id']]);
                 }
-                $this->audit($db, 'server_target_grant', $ownerId, $groupId, $actorKind, $allowed);
+                AuditModel::of($this->container, $this->clock)->record('server_target_grant', [
+                    'actor_user_id' => $ownerId, 'object_type' => 'group', 'object_id' => $groupId,
+                    'consumers' => $allowed,
+                ]);
             });
         } finally {
             sodium_memzero($ownerSk);
@@ -51,13 +54,16 @@ class ServerTarget extends Base
         try {
             (new VaultLock($this->container))->exclusive(function () use ($ownerId, $groupId, $ownerSk): void {
                 $db = new VaultDb($this->container);
-                $actorKind = $this->requirePermission($db, $ownerId, $groupId, $ownerSk);
+                $this->requirePermission($db, $ownerId, $groupId, $ownerSk);
                 $record = $this->live($groupId);
                 if ($record === null) {
                     throw new VaultException('not_found');
                 }
                 $db->execute('UPDATE vault_server_targets SET revoked_at = ? WHERE id = ?', [($this->clock)(), (int) $record['id']]);
-                $this->audit($db, 'server_target_revoke', $ownerId, $groupId, $actorKind);
+                AuditModel::of($this->container, $this->clock)->record('server_target_revoke', [
+                    'actor_user_id' => $ownerId, 'object_type' => 'group', 'object_id' => $groupId,
+                    'consumers' => $record['consumers'],
+                ]);
             });
         } finally {
             sodium_memzero($ownerSk);
@@ -79,36 +85,18 @@ class ServerTarget extends Base
         return $group !== null && $group['kind'] !== AgentVault::KIND;
     }
 
-    private function requirePermission(VaultDb $db, int $ownerId, int $groupId, #[\SensitiveParameter] string $ownerSk): string
+    private function requirePermission(VaultDb $db, int $ownerId, int $groupId, #[\SensitiveParameter] string $ownerSk): void
     {
         try {
             $store = new ObjectStore($this->container, $this->clock);
             if ($store->permission($ownerId, 'group', $groupId) !== ObjectStore::OWNER || ! $this->eligible($groupId)) {
                 throw new VaultException('not_found');
             }
-            $principal = (new Rekeyer($this->container, $this->clock))->currentPrincipal($db, $ownerId, $ownerSk);
-            if ($principal === null) {
+            if ((new Rekeyer($this->container, $this->clock))->currentPrincipal($db, $ownerId, $ownerSk) === null) {
                 throw new VaultException('not_found');
             }
-            return $principal['kind'];
         } finally {
             sodium_memzero($ownerSk);
         }
-    }
-
-    // Only target metadata is recorded here. The two callers supply fixed actions and canonical consumer names.
-    private function audit(VaultDb $db, string $action, int $ownerId, int $groupId, string $actorKind, ?string $consumers = null): void
-    {
-        $via = PHP_SAPI === 'cli' ? 'cli' : ((new VaultSession($this->container))->isApiRequest() ? 'api' : 'ui');
-        $db->insert('vault_audit', [
-            'created_at' => ($this->clock)(),
-            'actor_user_id' => $ownerId,
-            'actor_kind' => $via === 'cli' ? 'cli' : $actorKind,
-            'action' => $action,
-            'object_type' => 'group',
-            'object_id' => $groupId,
-            'via' => $via,
-            'consumers' => $consumers,
-        ]);
     }
 }

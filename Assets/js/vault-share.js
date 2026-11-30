@@ -87,6 +87,7 @@
     ui.covered.hidden = true;
     ui.expires.value = '';
     ui.server.hidden = true;
+    ui.serverTarget.hidden = true;
     ui.serverRotate.hidden = true;
     resetServer();
     ui.dialog.hidden = false;
@@ -115,6 +116,7 @@
       fillCandidates(res.candidates || []);
       fillGrants(res.grants || []);
       ui.server.hidden = !(res.server && res.server.available === true);
+      fillServerTarget(res.server_target, target.id);
       var n = res.covered_entries;
       ui.covered.hidden = target.type !== 'group' || typeof n !== 'number';
       ui.covered.textContent = ui.covered.hidden ? '' : dmsg('covered', n);
@@ -239,6 +241,26 @@
     ui.serverFields.forEach(function (c) {
       c.checked = false;
     });
+  }
+
+  function fillServerTarget(state, groupId) {
+    var available = state && state.available === true;
+    var live = state && state.live === true;
+    ui.serverTarget.hidden = !available && !live;
+    if (ui.serverTarget.hidden) {
+      return;
+    }
+    var consumers = list(state.consumers).join(', ');
+    var eligible = list(state.eligible_consumers);
+    ui.designateTarget.hidden = !available;
+    ui.revokeTarget.hidden = !live;
+    ui.currentTarget.hidden = !live;
+    ui.currentTarget.textContent = consumers;
+    ui.targetEligible.hidden = eligible.length === 0;
+    ui.targetEligibleNames.textContent = eligible.join(', ');
+    q('[name="consumers"]', ui.designateTarget).value = consumers;
+    q('[name="id"]', ui.designateTarget).value = groupId;
+    q('[name="id"]', ui.revokeTarget).value = groupId;
   }
 
   function submitServer(ev) {
@@ -398,6 +420,12 @@
       rate: q('[data-vault-server-rate]', dialog),
       burst: q('[data-vault-server-burst]', dialog),
       serverRotate: q('[data-vault-share-server-rotate]', dialog),
+      serverTarget: q('[data-vault-server-target]', dialog),
+      designateTarget: q('[data-vault-form="designate-server-target"]', dialog),
+      revokeTarget: q('[data-vault-form="revoke-server-target"]', dialog),
+      currentTarget: q('[data-vault-server-target-current]', dialog),
+      targetEligible: q('[data-vault-server-target-eligible]', dialog),
+      targetEligibleNames: q('[data-vault-server-target-eligible-names]', dialog),
       activity: q('[data-vault-activity]'),
       activityRows: q('[data-vault-activity-rows]'),
       activityEmpty: q('[data-vault-activity-empty]'),

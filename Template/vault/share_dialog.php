@@ -5,58 +5,6 @@
 // The Server section (spec amendment) shows only when vault/sharing says Server is available (Server on, an entry):
 // the consumers, the fields Server may read and optional rates, posted to vault/grant-server. The field checkboxes are
 // the entry's top-level keys (ServerGrant::TOP_LEVEL), written out so each label is translated.
-if ($serverTargetScript ?? false):
-?>
-(function () {
-    'use strict';
-
-    const dialog = document.querySelector('[data-vault-share]');
-    const section = document.querySelector('[data-vault-server-target]');
-    const designate = section.querySelector('[data-vault-form="designate-server-target"]');
-    const revoke = section.querySelector('[data-vault-form="revoke-server-target"]');
-    const current = section.querySelector('[data-vault-server-target-current]');
-    let selection = 0;
-
-    function show(target) {
-        const consumers = target.consumers;
-        const hasTarget = consumers.length > 0;
-        designate.hidden = !target.available;
-        revoke.hidden = !hasTarget;
-        current.hidden = !hasTarget;
-        current.textContent = consumers.join(', ');
-        designate.elements.namedItem('consumers').value = consumers.join(', ');
-        section.hidden = !target.available && !hasTarget;
-    }
-
-    function open(button) {
-        const request = ++selection;
-        section.hidden = true;
-        const id = button.getAttribute('data-vault-share-id');
-        if (button.getAttribute('data-vault-share-type') !== 'group' || !id) {
-            return;
-        }
-        designate.elements.namedItem('id').value = id;
-        revoke.elements.namedItem('id').value = id;
-        window.KBVault.api('sharing', { type: 'group', id: id }).then(function (response) {
-            if (request === selection && !dialog.hidden && response.ok && response.server_target) {
-                show(response.server_target);
-            }
-        });
-    }
-
-    document.querySelectorAll('[data-vault-share-button]').forEach(function (button) {
-        button.addEventListener('click', function () {
-            open(button);
-        });
-    });
-    dialog.querySelector('[data-vault-action="share-close"]').addEventListener('click', function () {
-        selection++;
-        section.hidden = true;
-    });
-})();
-<?php
-    return;
-endif;
 ?>
 <section class="vault-share" data-vault-share role="dialog" aria-labelledby="vault-share-title" hidden
          data-msg-agent="<?= t('agent') ?>"
@@ -130,6 +78,7 @@ endif;
             <input type="hidden" name="id">
             <label for="vault-target-consumers"><?= t('Plugin names (comma-separated or one per line)') ?></label>
             <textarea id="vault-target-consumers" name="consumers" rows="2" required></textarea>
+            <p class="vault-muted" data-vault-server-target-eligible hidden><?= t('Loaded plugins') ?><br><span data-vault-server-target-eligible-names></span></p>
             <div class="form-actions">
                 <button type="submit" class="btn btn-blue"><?= t('Save plugins') ?></button>
             </div>
@@ -149,5 +98,3 @@ endif;
     <ul class="vault-share-grants" data-vault-share-grants></ul>
     <p class="vault-muted" data-vault-share-none><?= t('Not shared with anyone directly.') ?></p>
 </section>
-
-<script defer data-vault-server-target-script src="<?= $this->text->e($this->url->to('ShareGrantController', 'serverTargetScript', ['plugin' => 'Vault'])) ?>"></script>

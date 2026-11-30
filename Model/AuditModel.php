@@ -77,6 +77,8 @@ class AuditModel extends Base
         'server_grant_denied' => self::DENIED,
         'server_revoke' => self::SERVER_GRANT,
         'server_revoke_denied' => self::DENIED,
+        'server_target_grant' => self::SERVER_GRANT,
+        'server_target_revoke' => self::SERVER_GRANT,
         'orphan_quarantine' => ['object_type', 'object_id', 'old_owner_id', 'correlation_id'],
         'orphan_claim' => ['actor_user_id', 'object_type', 'object_id', 'old_owner_id', 'new_owner_id', 'key_epoch', 'correlation_id'],
         'orphan_claim_denied' => self::DENIED,
@@ -248,6 +250,9 @@ class AuditModel extends Base
             }
             $this->check($column, $value);
             $row[$column] = $value;
+        }
+        if (in_array($action, ['server_target_grant', 'server_target_revoke'], true) && $row['object_type'] !== 'group') {
+            throw new LogicException('Vault audit: Server target actions require group object_type');
         }
         if ($row['count'] !== null && $action === 'server_read_denied' && $row['reason'] !== 'rate_limited') {
             throw new LogicException('Vault audit: server_read_denied count needs reason rate_limited');

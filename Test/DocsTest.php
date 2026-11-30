@@ -76,6 +76,14 @@ class DocsTest extends Base
         }
     }
 
+    public function testSecurityPageListsServerTargetActions(): void
+    {
+        $security = self::doc('docs/security.md');
+        foreach (['server_target_grant', 'server_target_revoke'] as $action) {
+            $this->assertStringContainsString('| `'.$action.'` |', $security);
+        }
+    }
+
     // The README's consumer example (the first php block under The consumer API), run as written: it reads a shared field, returns null on a refusal, and never
     // runs without the service.
     public function testReadmeConsumerExampleRuns(): void

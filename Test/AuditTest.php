@@ -104,6 +104,8 @@ class AuditTest extends Base
             'server_grant_denied' => $denied,
             'server_revoke' => $serverGrant,
             'server_revoke_denied' => $denied,
+            'server_target_grant' => $serverGrant,
+            'server_target_revoke' => $serverGrant,
             'orphan_quarantine' => ['object_type', 'object_id', 'old_owner_id', 'correlation_id'],
             'orphan_claim' => ['actor_user_id', 'object_type', 'object_id', 'old_owner_id', 'new_owner_id', 'key_epoch', 'correlation_id'],
             'orphan_claim_denied' => $denied,
@@ -116,8 +118,8 @@ class AuditTest extends Base
         };
         $this->assertSame($norm($expected), $norm(AuditModel::ALLOW));
         // The spec's Actions table lists these 27, plus integrity_error (R37), unlock_refused (R72) and enroll_refused,
-        // plus the spec's Server and orphan actions and their denied variants (11).
-        $this->assertCount(41, AuditModel::ALLOW);
+        // plus the spec's Server and orphan actions and their denied variants (11) and the two Server target actions.
+        $this->assertCount(43, AuditModel::ALLOW);
     }
 
     public static function actions(): array
@@ -138,14 +140,14 @@ class AuditTest extends Base
     {
         $cols = [];
         foreach ($allowed as $c) {
-            $cols[$c] = self::sample($c);
+            $cols[$c] = $c === 'object_type' && str_starts_with($action, 'server_target_') ? 'group' : self::sample($c);
         }
         $this->audit()->record($action, $cols);
         $rows = $this->auditRows();
         $this->assertCount(1, $rows);
         foreach (self::COLUMNS as $c) {
             if (in_array($c, $allowed, true)) {
-                $this->assertEquals(self::sample($c), $rows[0][$c], "$action stores $c");
+                $this->assertEquals($cols[$c], $rows[0][$c], "$action stores $c");
             } else {
                 $this->assertNull($rows[0][$c], "$action leaves $c NULL");
             }
@@ -171,6 +173,19 @@ class AuditTest extends Base
             }
         }
         $this->assertCount(1, $this->auditRows(), 'a refused record writes nothing');
+    }
+
+    public function testServerTargetAuditRequiresGroupObject(): void
+    {
+        foreach (['server_target_grant', 'server_target_revoke'] as $action) {
+            try {
+                $this->audit()->record($action, ['actor_user_id' => 1, 'object_type' => 'entry', 'object_id' => 1]);
+                $this->fail("$action accepted an entry");
+            } catch (LogicException $e) {
+                $this->assertStringContainsString('object_type', $e->getMessage());
+            }
+        }
+        $this->assertSame([], $this->auditRows());
     }
 
     // Kills: an unknown action accepted (written with an empty allowlist, or with no check at all).
