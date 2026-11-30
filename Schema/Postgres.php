@@ -1,7 +1,7 @@
 <?php
 namespace Kanboard\Plugin\Vault\Schema;
 
-const VERSION = 5;
+const VERSION = 6;
 
 // Binary values are base64 TEXT; timestamps are Unix seconds.
 // Ownership references to users(id) cascade; provenance columns (created_by, granted_by, audit actor/target) are SET NULL.
@@ -280,6 +280,24 @@ function version_5($pdo)
         ADD COLUMN job_ref VARCHAR(64), ADD COLUMN correlation_id VARCHAR(64), ADD COLUMN reason VARCHAR(32), ADD COLUMN consumers TEXT,
         ADD COLUMN fields TEXT, ADD COLUMN old_owner_id INTEGER, ADD COLUMN new_owner_id INTEGER, ADD COLUMN key_epoch INTEGER');
     $pdo->exec('CREATE INDEX IF NOT EXISTS vault_audit_object_idx ON vault_audit(object_id)');
+}
+
+// The consumer allowlist is stored as JSON text and validated by ServerGrant::consumers().
+function version_6($pdo)
+{
+    $pdo->exec('CREATE TABLE IF NOT EXISTS vault_server_targets (
+        id SERIAL PRIMARY KEY,
+        group_id INTEGER NOT NULL,
+        owner_id INTEGER NOT NULL,
+        consumers TEXT NOT NULL,
+        created_by INTEGER,
+        created_at BIGINT NOT NULL,
+        revoked_at BIGINT,
+        FOREIGN KEY(group_id) REFERENCES vault_groups(id) ON DELETE CASCADE,
+        FOREIGN KEY(owner_id) REFERENCES vault_principals(user_id) ON DELETE CASCADE,
+        FOREIGN KEY(created_by) REFERENCES users(id) ON DELETE SET NULL
+    )');
+    $pdo->exec('CREATE UNIQUE INDEX IF NOT EXISTS vault_server_targets_live_group_idx ON vault_server_targets(group_id) WHERE revoked_at IS NULL');
 }
 
 // The names of the FKs from $table.$column to users, in the current schema.

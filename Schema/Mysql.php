@@ -1,7 +1,7 @@
 <?php
 namespace Kanboard\Plugin\Vault\Schema;
 
-const VERSION = 5;
+const VERSION = 6;
 
 // Binary values are base64 TEXT (entry and group ciphertext LONGTEXT); timestamps are Unix seconds.
 // Ownership references to users(id) cascade; provenance columns (created_by, granted_by, audit actor/target) are SET NULL.
@@ -358,6 +358,25 @@ function version_5($pdo)
     if ((int) $stmt->fetchColumn() === 0) {
         $pdo->exec('CREATE INDEX vault_audit_object_idx ON vault_audit(object_id)');
     }
+}
+
+// The consumer allowlist is stored as JSON text and validated by ServerGrant::consumers().
+function version_6($pdo)
+{
+    $pdo->exec('CREATE TABLE IF NOT EXISTS vault_server_targets (
+        id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+        group_id INT NOT NULL,
+        owner_id INT NOT NULL,
+        consumers TEXT NOT NULL,
+        created_by INT,
+        created_at BIGINT NOT NULL,
+        revoked_at BIGINT,
+        live_group_id INT GENERATED ALWAYS AS (CASE WHEN revoked_at IS NULL THEN group_id ELSE NULL END) VIRTUAL,
+        UNIQUE KEY vault_server_targets_live_group_idx (live_group_id),
+        FOREIGN KEY(group_id) REFERENCES vault_groups(id) ON DELETE CASCADE,
+        FOREIGN KEY(owner_id) REFERENCES vault_principals(user_id) ON DELETE CASCADE,
+        FOREIGN KEY(created_by) REFERENCES users(id) ON DELETE SET NULL
+    ) ENGINE=InnoDB CHARSET=utf8mb4');
 }
 
 function column_exists($pdo, string $table, string $column): bool

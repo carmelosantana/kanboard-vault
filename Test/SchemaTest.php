@@ -64,6 +64,34 @@ class SchemaTest extends Base
         $this->assertSame(1, (int) $this->container['db']->getConnection()->query('SELECT COUNT(*) FROM vault_meta')->fetchColumn());
     }
 
+    public function testServerTargetsAllowOneLiveRowPerGroupAndCascadeOnGroupDelete(): void
+    {
+        $this->migrate();
+        $db = $this->container['db'];
+        $this->assertTrue($db->table('vault_principals')->insert(self::ROWS['vault_principals']));
+        $this->assertTrue($db->table('vault_groups')->insert(self::ROWS['vault_groups']));
+        $groupId = (int) $db->getLastId();
+        $pdo = $db->getConnection();
+        $insert = $pdo->prepare('INSERT INTO vault_server_targets (group_id, owner_id, consumers, created_by, created_at, revoked_at)
+            VALUES (?, 1, ?, 1, ?, NULL)');
+        $this->assertTrue($insert->execute([$groupId, '["Chandler"]', 10]));
+
+        try {
+            $insert->execute([$groupId, '["Chandler"]', 11]);
+            $this->fail('A second live target for the same group must be refused');
+        } catch (\PDOException $e) {
+            $this->assertContains($e->getCode(), ['23000', '23505']);
+        }
+
+        foreach ([20, 30] as $time) {
+            $this->assertTrue($db->table('vault_server_targets')->eq('group_id', $groupId)->isNull('revoked_at')->update(['revoked_at' => $time]));
+            $this->assertTrue($insert->execute([$groupId, '["Chandler"]', $time]));
+        }
+        $this->assertSame(3, $db->table('vault_server_targets')->eq('group_id', $groupId)->count());
+        $this->assertTrue($db->table('vault_groups')->eq('id', $groupId)->remove());
+        $this->assertSame(0, $db->table('vault_server_targets')->eq('group_id', $groupId)->count());
+    }
+
     public function testVaultMetaSeedIsIdempotent(): void
     {
         $this->migrate();
@@ -98,7 +126,7 @@ class SchemaTest extends Base
 
         $src = file_get_contents(__DIR__.'/../Schema/Sqlite.php');
         $this->assertSame(0, preg_match('/\bid INTEGER PRIMARY KEY,/', $src), 'every SQLite surrogate key is AUTOINCREMENT');
-        $this->assertSame(14, substr_count($src, 'id INTEGER PRIMARY KEY AUTOINCREMENT'), 'v1 tables, the v2 rebuild of vault_grants, the v3 rebuild of vault_audit and the v5 rebuilds of vault_groups, vault_entries, vault_grants and vault_audit');
+        $this->assertSame(15, substr_count($src, 'id INTEGER PRIMARY KEY AUTOINCREMENT'), 'v1 tables, the v2, v3 and v5 rebuilds and the v6 Server target table');
     }
 
     // R26: deleting a user no longer deletes the principal (the purge must first turn its grants and key rows into
@@ -204,7 +232,8 @@ class SchemaTest extends Base
         $tables = array_merge(['vault_meta'], array_keys(self::ROWS));
         foreach (['Sqlite', 'Mysql', 'Postgres'] as $d) {
             $src = file_get_contents(__DIR__."/../Schema/$d.php");
-            $this->assertStringContainsString('const VERSION = 5;', $src, $d);
+            $this->assertStringContainsString('const VERSION = 6;', $src, $d);
+            $this->assertStringContainsString('function version_6($pdo)', $src, $d);
             $this->assertStringContainsString('function version_1($pdo)', $src, $d);
             $this->assertStringContainsString('function version_2($pdo)', $src, $d);
             // Comments mention constraints too; count code only.
@@ -484,7 +513,7 @@ class SchemaTest extends Base
         $handler = new \Kanboard\Core\Plugin\SchemaHandler($this->container);
         $this->assertSame(0, $handler->getSchemaVersion('Vault'));
         $handler->migrateSchema('Vault');
-        $this->assertSame(5, $handler->getSchemaVersion('Vault'));
+        $this->assertSame(6, $handler->getSchemaVersion('Vault'));
 
         $this->assertSame($user, (int) $pdo->query('SELECT live_user_id FROM vault_principals')->fetchColumn());
         foreach (['org_pk', 'last_purge_at'] as $c) {
