@@ -10,7 +10,7 @@ class PluginVersionTest extends Base
     public function testVersionsAgree(): void
     {
         $json = json_decode(file_get_contents(__DIR__.'/../plugin.json'), true);
-        $this->assertSame('1.1.1', $json['version']);
+        $this->assertSame('1.2.0', $json['version']);
         $this->assertSame($json['version'], (new Plugin($this->container))->getPluginVersion());
         $this->assertSame('MIT', $json['license']);
         $this->assertSame('>=1.2.47', $json['kanboard_version']);
@@ -18,10 +18,13 @@ class PluginVersionTest extends Base
         $this->assertSame([], $json['requires']);
         // ModMenu reads an array of {plugin, min_version, reason} with a bare version and silently drops any other shape.
         // Kills: the old {"name", "version": ">=..."} form coming back.
-        $this->assertCount(1, $json['recommends']);
+        $this->assertCount(2, $json['recommends']);
         $this->assertSame('Agents', $json['recommends'][0]['plugin']);
         $this->assertSame('0.3.2', $json['recommends'][0]['min_version']);
         $this->assertNotEmpty($json['recommends'][0]['reason']);
+        $this->assertSame('Harbor', $json['recommends'][1]['plugin']);
+        $this->assertSame('2.3.0', $json['recommends'][1]['min_version']);
+        $this->assertNotEmpty($json['recommends'][1]['reason']);
     }
 
     // Final review I4: the spec chose server-side decryption in memory (approach B), not end-to-end encryption
