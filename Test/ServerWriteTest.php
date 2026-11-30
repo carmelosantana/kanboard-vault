@@ -4,8 +4,10 @@ require_once __DIR__.'/Support/ServerFixture.php';
 require_once __DIR__.'/Support/VaultFailingAudit.php';
 
 use Kanboard\Event\GenericEvent;
+use Kanboard\Plugin\Vault\Model\Rekeyer;
 use Kanboard\Plugin\Vault\Model\ServerEvents;
 use Kanboard\Plugin\Vault\Model\ServerGrant;
+use Kanboard\Plugin\Vault\Model\ServerPrincipal;
 use Kanboard\Plugin\Vault\Model\ServerTarget;
 use Kanboard\Plugin\Vault\Model\VaultDb;
 use Kanboard\Plugin\Vault\Model\VaultLock;
@@ -189,6 +191,169 @@ class ServerWriteTest extends Base
         $this->assertSame($before, $this->entryCount());
         $this->assertNull($this->row("SELECT id FROM vault_grants WHERE subject_type = 'entry'"));
         $this->assertNull($this->row("SELECT object_id FROM vault_keys WHERE object_type = 'entry'"));
+    }
+
+    public static function writeLimits(): array
+    {
+        return [
+            'exactly 8192 bytes' => [null, ['password' => str_repeat('p', 8192)], 'password'],
+            'oversized value' => ['payload_invalid', ['password' => str_repeat('p', 8193)], 'password'],
+            'exactly 32 fields' => [null, self::namedFields(32), 'field1'],
+            'too many fields' => ['payload_invalid', self::namedFields(33), 'field1'],
+            'empty fields' => ['payload_invalid', [], 'password'],
+            'non-string value' => ['payload_invalid', ['password' => null], 'password'],
+            'invalid UTF-8' => ['payload_invalid', ['password' => "\xff"], 'password'],
+            'title' => ['payload_invalid', ['password' => 'replacement', 'title' => 'value'], 'password'],
+            'tags' => ['payload_invalid', ['password' => 'replacement', 'tags' => 'value'], 'password'],
+            'expires_at' => ['payload_invalid', ['password' => 'replacement', 'expires_at' => 'value'], 'password'],
+            'fields' => ['payload_invalid', ['password' => 'replacement', 'fields' => 'value'], 'password'],
+            'ungranted field' => ['field_not_allowed', ['password' => 'replacement', 'username' => 'value'], 'password'],
+            'ref outside update' => ['payload_invalid', ['password' => 'replacement'], 'API token'],
+            'ungranted ref' => ['field_not_allowed', ['password' => 'replacement'], 'username'],
+        ];
+    }
+
+    /** @dataProvider writeLimits */
+    #[DataProvider('writeLimits')]
+    public function testWriteLimitsAndRefusals(?string $reason, array $fields, string $field): void
+    {
+        $groupId = $this->designateTarget();
+        $api = $this->serverSecrets();
+        $initial = $field === 'field1' ? array_fill_keys(array_keys(self::namedFields(32)), 'initial') : self::FIELDS;
+        $entryId = $api->create('Chandler', $groupId, self::TITLE, $initial);
+        $ref = "vault://$entryId/".rawurlencode($field);
+        if ($reason !== null) {
+            $this->assertWriteRefused($entryId, $reason, fn () => $api->write('Chandler', $ref, 1, $fields, 'job:2'));
+            return;
+        }
+        $this->assertSame(2, $api->write('Chandler', $ref, 1, $fields));
+        $this->assertSame($fields[$field], $api->read('Chandler', $ref)->reveal());
+    }
+
+    public function testWriteRefusesHumanEntryWithLiveServerGrant(): void
+    {
+        $groupId = $this->designateTarget();
+        $entryId = $this->store()->createEntry($this->alice, $groupId, ['title' => self::TITLE, 'password' => self::FIELDS['password']]);
+        $this->grants()->grantServer($this->alice, $entryId, ['Chandler'], ['password'], null, null, $this->aliceSk());
+        $this->assertWriteRefused($entryId, 'not_found',
+            fn () => $this->serverSecrets()->write('Chandler', "vault://$entryId/password", 1, ['password' => 'replacement'], 'job:2'));
+    }
+
+    public function testWriteRefusesRevokedTargetThenRevokedEntryGrant(): void
+    {
+        $groupId = $this->designateTarget();
+        $api = $this->serverSecrets();
+        $entryId = $api->create('Chandler', $groupId, self::TITLE, self::FIELDS);
+        $write = fn () => $api->write('Chandler', "vault://$entryId/password", 1, ['password' => 'replacement'], 'job:2');
+        $target = new ServerTarget($this->container, $this->clock());
+        $target->revoke($this->alice, $groupId, $this->aliceSk());
+        $this->assertWriteRefused($entryId, 'no_target', $write);
+        $target->designate($this->alice, $groupId, ['OtherPlugin'], $this->aliceSk());
+        $this->assertWriteRefused($entryId, 'consumer_not_allowed', $write);
+        $target->designate($this->alice, $groupId, ['Chandler'], $this->aliceSk());
+        $this->grants()->grantServer($this->alice, $entryId, ['OtherPlugin'], ['password'], null, null, $this->aliceSk());
+        $this->assertWriteRefused($entryId, 'consumer_not_allowed', $write);
+        $this->grants()->revoke($this->alice, 'entry', $entryId, ServerPrincipal::ID, $this->aliceSk());
+        $this->assertWriteRefused($entryId, 'revoked', $write);
+    }
+
+    public function testWriteRefusesPendingRekeyUntilOwnerDrainsQueue(): void
+    {
+        $groupId = $this->designateTarget();
+        $api = $this->serverSecrets();
+        $entryId = $api->create('Chandler', $groupId, self::TITLE, self::FIELDS);
+        $this->grants()->grant($this->alice, 'entry', $entryId, $this->carol, 'read', null, $this->aliceSk());
+        $grant = $this->row("SELECT id FROM vault_grants WHERE subject_type = 'entry' AND subject_id = ? AND grantee_id = ?", [$entryId, $this->carol]);
+        $this->grants()->removeSource((int) $grant['id']);
+        $db = new VaultDb($this->container);
+        $rekeyer = new Rekeyer($this->container, $this->clock());
+        $this->assertTrue($rekeyer->isQueued($db, 'entry', $entryId));
+
+        $write = fn () => $api->write('Chandler', "vault://$entryId/password", 1, ['password' => 'replacement'], 'job:2');
+        $this->assertWriteRefused($entryId, 'conflict', $write);
+        $this->assertTrue($rekeyer->isQueued($db, 'entry', $entryId));
+        $this->assertSame(1, $rekeyer->drainQueue($this->alice, $this->aliceSk()));
+        $this->assertSame(2, $write());
+    }
+
+    public function testWriteUpdatesOnlySuppliedFieldsAndRejectsStaleVersion(): void
+    {
+        $groupId = $this->designateTarget();
+        $api = $this->serverSecrets();
+        $entryId = $api->create('Chandler', $groupId, self::TITLE, self::FIELDS);
+        $before = $this->store()->readEntry($this->alice, $entryId, $this->aliceSk());
+        $events = [];
+        $this->container['dispatcher']->addListener(ServerEvents::CHANGED, function (GenericEvent $event) use (&$events) {
+            $events[] = [$event->getAll(), $this->pdo()->inTransaction()];
+        });
+        $ref = "vault://$entryId/API%20token";
+        $replacement = 'replaced custom token';
+        $fields = ['API token' => &$replacement];
+        $this->assertSame(2, $api->write('Chandler', $ref, 1, $fields, 'job:2'));
+        $this->assertSame('replaced custom token', $replacement);
+        $this->assertWriteRefused($entryId, 'conflict',
+            fn () => $api->write('Chandler', $ref, 1, ['API token' => 'stale replacement'], 'job:2'));
+        $this->assertSame([[['entry_id' => $entryId, 'version' => 2], false]], $events);
+        $after = $this->store()->readEntry($this->alice, $entryId, $this->aliceSk());
+        $expected = $before['payload'];
+        $expected['fields'][0]['value'] = $replacement;
+        $this->assertSame($expected, $after['payload']);
+        $this->assertSame(2, $after['version']);
+        $this->assertSame($before['key_epoch'], $after['key_epoch']);
+        $this->assertSame($replacement, $api->read('Chandler', $ref)->reveal());
+
+        $rows = $this->auditRows('server_write');
+        $this->assertCount(1, $rows);
+        $row = $rows[0];
+        $this->assertSame(['Chandler', 'entry', $entryId, 2, 'job:2', 'server'],
+            [$row['consumer'], $row['object_type'], (int) $row['object_id'], (int) $row['entry_version'], $row['job_ref'], $row['actor_kind']]);
+        $key = $this->freshProvider()->openFieldMacKey();
+        try {
+            $this->assertSame([ServerGrant::macField($key, 'API token')], ServerGrant::decodeList($row['fields']));
+        } finally {
+            sodium_memzero($key);
+        }
+        foreach ([self::TITLE, 'API token', $replacement] as $plain) {
+            $this->assertStringNotContainsString($plain, json_encode($row));
+        }
+    }
+
+    public function testWriteAuditFailureRollsBackCiphertextAndVersionAndSuppressesEvent(): void
+    {
+        $groupId = $this->designateTarget();
+        $api = $this->serverSecrets();
+        $entryId = $api->create('Chandler', $groupId, self::TITLE, self::FIELDS);
+        $before = $this->entryCiphertext($entryId);
+        $events = [];
+        $this->container['dispatcher']->addListener(ServerEvents::CHANGED, function (GenericEvent $event) use (&$events) {
+            $events[] = $event->getAll();
+        });
+        unset($this->container['vaultAudit']);
+        $this->container['vaultAudit'] = fn ($c) => new VaultFailingAudit($c, 'server_write', $this->clock());
+        try {
+            $api->write('Chandler', "vault://$entryId/password", 1, ['password' => 'replacement']);
+            $this->fail('Expected an audit failure');
+        } catch (RuntimeException $e) {
+            $this->assertSame('injected audit failure', $e->getMessage());
+        }
+        $this->assertSame($before, $this->entryCiphertext($entryId));
+        $this->assertSame([], $events);
+    }
+
+    private function entryCiphertext(int $entryId): array
+    {
+        return $this->row('SELECT version, key_epoch, nonce, ciphertext FROM vault_entries WHERE id = ?', [$entryId]);
+    }
+
+    private function assertWriteRefused(int $entryId, string $reason, callable $call): void
+    {
+        $before = $this->entryCiphertext($entryId);
+        $this->assertRefused($reason, $call);
+        $this->assertSame($before, $this->entryCiphertext($entryId));
+        $denied = $this->auditRows('server_write_denied');
+        $row = end($denied);
+        $this->assertSame([$reason, 'Chandler', 'server', 'entry', $entryId, 'job:2'],
+            [$row['reason'], $row['consumer'], $row['actor_kind'], $row['object_type'], (int) $row['object_id'], $row['job_ref']]);
     }
 
     private function designateTarget(): int

@@ -10,6 +10,7 @@ use Kanboard\Plugin\Vault\Model\PrincipalModel;
 use Kanboard\Plugin\Vault\Model\Purger;
 use Kanboard\Plugin\Vault\Model\RotationService;
 use Kanboard\Plugin\Vault\Model\ServerPrincipal;
+use Kanboard\Plugin\Vault\Model\ServerTarget;
 use Kanboard\Plugin\Vault\Model\ShareModel;
 use Kanboard\Plugin\Vault\Secrets\ServiceSecretException;
 use Kanboard\Plugin\Vault\Model\VaultSettings;
@@ -173,10 +174,17 @@ class LogHygieneTest extends Base
         $refuse('no_target', fn () => $this->serverSecrets()->create('CveHunter', $g, $title, [$name => $secret]));
         $refuse('payload_invalid', fn () => $this->serverSecrets()->create('CveHunter', $g, $title, [$name => str_pad($secret, 8193, 'x')]));
 
+        (new ServerTarget($this->container, $this->clock()))->designate($this->alice, $g, ['CveHunter'], $aliceSk);
+        $created = $this->serverSecrets()->create('CveHunter', $g, $title, [$name => $secret]);
+        $replacement = 'VaultFixtureSecret-replacement-value';
+        $this->generated[] = $replacement;
+        $ref = "vault://$created/".rawurlencode($name);
+        $this->assertSame(2, $this->serverSecrets()->write('CveHunter', $ref, 1, [$name => $replacement]));
+        $refuse('conflict', fn () => $this->serverSecrets()->write('CveHunter', $ref, 1, [$name => $secret]));
+
         $this->server()->disable(self::ADMIN);
         $refuseRead('server_off', 'CveHunter', $field);
-        // Task 4 removes this exclusion when write() can return conflict.
-        $this->assertEqualsCanonicalizing(array_diff(ServiceSecretException::REASONS, ['conflict']), $refused, 'every refusal ran');
+        $this->assertEqualsCanonicalizing(ServiceSecretException::REASONS, $refused, 'every refusal ran');
     }
 
     private function runEveryService(): void

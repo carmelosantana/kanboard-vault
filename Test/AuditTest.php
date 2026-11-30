@@ -108,6 +108,8 @@ class AuditTest extends Base
             'server_target_revoke' => $serverGrant,
             'server_create' => ['object_type', 'object_id', 'entry_version', 'consumer', 'job_ref', 'correlation_id', 'fields'],
             'server_create_denied' => ['object_type', 'object_id', 'consumer', 'job_ref', 'correlation_id', 'reason'],
+            'server_write' => ['object_type', 'object_id', 'entry_version', 'consumer', 'job_ref', 'correlation_id', 'fields'],
+            'server_write_denied' => ['object_type', 'object_id', 'consumer', 'job_ref', 'correlation_id', 'reason'],
             'orphan_quarantine' => ['object_type', 'object_id', 'old_owner_id', 'correlation_id'],
             'orphan_claim' => ['actor_user_id', 'object_type', 'object_id', 'old_owner_id', 'new_owner_id', 'key_epoch', 'correlation_id'],
             'orphan_claim_denied' => $denied,
@@ -120,8 +122,8 @@ class AuditTest extends Base
         };
         $this->assertSame($norm($expected), $norm(AuditModel::ALLOW));
         // The spec's Actions table lists these 27, plus integrity_error (R37), unlock_refused (R72) and enroll_refused,
-        // plus the spec's Server and orphan actions and their denied variants (11) and four Server target and creation actions.
-        $this->assertCount(45, AuditModel::ALLOW);
+        // plus the spec's Server and orphan actions and their denied variants (11) and six Server target and write actions.
+        $this->assertCount(47, AuditModel::ALLOW);
     }
 
     public static function actions(): array

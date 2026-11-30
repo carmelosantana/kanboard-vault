@@ -213,20 +213,10 @@ class ObjectStore extends Base
                 $row = $this->fetchObject($db, 'entry', $entryId);
                 $dek = $this->dekFor($db, 'entry', $row, $actorId, $sk);
                 try {
-                    if ((int) $row['version'] !== $expectedVersion) {
-                        throw new VaultException('conflict');
-                    }
-                    $box = Aead::seal($json, $dek, self::ad('entry', $entryId, (int) $row['owner_id'], (int) $row['key_epoch']));
-                    $changed = $db->execute(
-                        'UPDATE vault_entries SET nonce = ?, ciphertext = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ?',
-                        [base64_encode($box['nonce']), base64_encode($box['ct']), $this->now(), $entryId, $expectedVersion]
-                    );
-                    if ($changed !== 1) {
-                        throw new VaultException('conflict');
-                    }
+                    $version = $this->reencryptForServer($db, $row, $expectedVersion, $json, $dek) ?? throw new VaultException('conflict');
                     $this->audit('update', $actorId, 'entry', $entryId);
-                    ServerEvents::changed($this->container, $entryId, $expectedVersion + 1);
-                    return $expectedVersion + 1;
+                    ServerEvents::changed($this->container, $entryId, $version);
+                    return $version;
                 } finally {
                     sodium_memzero($dek);
                 }
@@ -234,6 +224,22 @@ class ObjectStore extends Base
         } finally {
             sodium_memzero($json);
         }
+    }
+
+    // Shared by human and Server writes after authorization and the re-key barrier, in the caller's exclusive lock.
+    // Returns null on a stale version. Seals with the current DEK and epoch.
+    public function reencryptForServer(VaultDb $db, array $row, int $expectedVersion, #[\SensitiveParameter] string $json, #[\SensitiveParameter] string $dek): ?int
+    {
+        if ((int) $row['version'] !== $expectedVersion) {
+            return null;
+        }
+        $id = (int) $row['id'];
+        $box = Aead::seal($json, $dek, self::ad('entry', $id, (int) $row['owner_id'], (int) $row['key_epoch']));
+        $changed = $db->execute(
+            'UPDATE vault_entries SET nonce = ?, ciphertext = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ?',
+            [base64_encode($box['nonce']), base64_encode($box['ct']), $this->now(), $id, $expectedVersion]
+        );
+        return $changed === 1 ? $expectedVersion + 1 : null;
     }
 
     // R45: renames a group or edits its metadata. $payload holds only the keys to change (name, icon, notes); the rest
@@ -611,12 +617,7 @@ class ObjectStore extends Base
         $this->lock()->exclusive(function () use ($type, $id, $actorId, $sk): void {
             $db = $this->vdb();
             $rekeyer = $this->rekeyer();
-            // R26: a deleted Kanboard user's principal is swept into re-keys first, as the purge would.
-            $purger = new Purger($this->container);
-            $purger->sweepOrphans($this->now());
-            // T7: a disabled agent's grants go the same way first, so nothing new is written under a DEK it holds.
-            $purger->sweepDisabledAgents($this->now());
-            $this->grants()->reconcileExpired($type, $id);
+            $this->reconcileBeforeWrite($type, $id);
             if (! $rekeyer->processQueued($db, $type, $id, $actorId, $sk)) {
                 throw new VaultException('not_found');
             }
@@ -627,6 +628,15 @@ class ObjectStore extends Base
                 }
             }
         });
+    }
+
+    // Queue rotations for deleted users, disabled agents and expired grants in the caller's exclusive lock.
+    public function reconcileBeforeWrite(string $type, int $id): void
+    {
+        $purger = new Purger($this->container);
+        $purger->sweepOrphans($this->now());
+        $purger->sweepDisabledAgents($this->now());
+        $this->grants()->reconcileExpired($type, $id);
     }
 
     // The actor's permission on an object: 'owner', 'edit', 'read' or null. The single authorisation gate,

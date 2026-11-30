@@ -28,6 +28,7 @@ class AuditModel extends Base
     // Spec amendment (Server): a consumer's read, a grant or revoke to Server, and a refused admin action.
     private const SERVER_READ = ['object_type', 'object_id', 'field_name', 'entry_version', 'consumer', 'job_ref', 'correlation_id'];
     private const SERVER_GRANT = ['actor_user_id', 'object_type', 'object_id', 'consumers', 'fields', 'correlation_id'];
+    private const SERVER_MUTATION = ['object_type', 'object_id', 'consumer', 'job_ref', 'correlation_id'];
     private const DENIED = ['actor_user_id', 'object_type', 'object_id', 'reason', 'correlation_id'];
 
     // The spec's per-action table, verbatim.
@@ -79,8 +80,10 @@ class AuditModel extends Base
         'server_revoke_denied' => self::DENIED,
         'server_target_grant' => self::SERVER_GRANT,
         'server_target_revoke' => self::SERVER_GRANT,
-        'server_create' => ['object_type', 'object_id', 'entry_version', 'consumer', 'job_ref', 'correlation_id', 'fields'],
-        'server_create_denied' => ['object_type', 'object_id', 'consumer', 'job_ref', 'correlation_id', 'reason'],
+        'server_create' => [...self::SERVER_MUTATION, 'entry_version', 'fields'],
+        'server_create_denied' => [...self::SERVER_MUTATION, 'reason'],
+        'server_write' => [...self::SERVER_MUTATION, 'entry_version', 'fields'],
+        'server_write_denied' => [...self::SERVER_MUTATION, 'reason'],
         'orphan_quarantine' => ['object_type', 'object_id', 'old_owner_id', 'correlation_id'],
         'orphan_claim' => ['actor_user_id', 'object_type', 'object_id', 'old_owner_id', 'new_owner_id', 'key_epoch', 'correlation_id'],
         'orphan_claim_denied' => self::DENIED,

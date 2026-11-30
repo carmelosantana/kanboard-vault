@@ -109,14 +109,10 @@ class ServerSecrets extends Base implements ServiceSecrets
         $lock = new VaultLock($this->container);
         try {
             try {
-                if (! $jobRefValid || $fields === [] || count($fields) > ServerGrant::MAX_FIELDS) {
+                if (! $jobRefValid || ! self::validMutationFields($fields)) {
                     throw new VaultException('payload_invalid');
                 }
                 foreach ($names as $name) {
-                    if (! ServerGrant::validName($name) || in_array($name, self::RESERVED_FIELDS, true)
-                        || ! is_string($fields[$name]) || strlen($fields[$name]) > 8192) {
-                        throw new VaultException('payload_invalid');
-                    }
                     if (in_array($name, ServerGrant::TOP_LEVEL, true)) {
                         $payload[$name] = $fields[$name];
                     } else {
@@ -169,17 +165,9 @@ class ServerSecrets extends Base implements ServiceSecrets
             return $this->denyCreate($groupId, $cols, 'server_key_unavailable');
         }
         try {
-            $key = $this->provider->openFieldMacKey();
+            $stored = ServerGrant::fields($this->storedFields($names));
         } catch (ServerKeyUnavailable) {
             return $this->denyCreate($groupId, $cols, 'server_key_unavailable');
-        }
-        try {
-            $stored = ServerGrant::fields(array_map(
-                static fn (#[\SensitiveParameter] string $name): string => ServerGrant::macField($key, $name),
-                $names
-            ));
-        } finally {
-            sodium_memzero($key);
         }
 
         $entryId = (new ObjectStore($this->container, $this->clock))->createEntryForServer($groupId, $payload, [$consumer], $stored);
@@ -196,6 +184,201 @@ class ServerSecrets extends Base implements ServiceSecrets
             'object_type' => 'group', 'object_id' => $groupId > 0 ? $groupId : null, 'reason' => $reason,
         ]);
         return $reason;
+    }
+
+    public function write(string $consumer, #[\SensitiveParameter] string $ref, int $expectedVersion, #[\SensitiveParameter] array $fields, ?string $jobRef = null): int
+    {
+        try {
+            $parsed = SecretRef::parse($ref);
+            $jobRefValid = $jobRef === null || preg_match(AuditModel::JOB_REF, $jobRef) === 1;
+            $cols = [
+                'actor_kind' => 'server',
+                'consumer' => ServerGrant::validConsumer($consumer) ? $consumer : null,
+                'job_ref' => $jobRefValid ? $jobRef : null,
+                'object_type' => $parsed === null ? null : 'entry',
+                'object_id' => $parsed?->entryId,
+            ];
+            $warmed = $parsed !== null && $jobRefValid && $this->warm();
+            $result = (new VaultLock($this->container))->exclusive(function () use ($parsed, $jobRefValid, $expectedVersion, &$fields, $cols, $warmed): int|string {
+                $result = match (true) {
+                    $parsed === null => 'not_found',
+                    ! $jobRefValid => 'payload_invalid',
+                    default => $this->writeLocked($parsed, $expectedVersion, $fields, $cols, $warmed),
+                };
+                if (is_string($result)) {
+                    AuditModel::of($this->container, $this->clock)->record('server_write_denied', $cols + ['reason' => $result]);
+                }
+                return $result;
+            });
+            if (is_string($result)) {
+                throw new ServiceSecretException($result);
+            }
+            return $result;
+        } finally {
+            // A caller may supply references in the field map. Wipe only local copies.
+            foreach ($fields as $value) {
+                if (is_string($value)) {
+                    sodium_memzero($value);
+                }
+            }
+            sodium_memzero($ref);
+        }
+    }
+
+    private function writeLocked(#[\SensitiveParameter] SecretRef $ref, int $expectedVersion, #[\SensitiveParameter] array $fields, array $cols, bool $warmed): int|string
+    {
+        if (! ServerPrincipal::of($this->container)->isOn()) {
+            return 'server_off';
+        }
+        $db = new VaultDb($this->container);
+        $id = $ref->entryId;
+        $entry = $db->fetchOne('SELECT * FROM vault_entries WHERE id = ? AND server_created = 1', [$id]);
+        if ($entry === null) {
+            return 'not_found';
+        }
+        $target = (new ServerTarget($this->container, $this->clock))->live((int) $entry['group_id']);
+        if ($target === null) {
+            return 'no_target';
+        }
+        $consumer = $cols['consumer'];
+        if (! in_array($consumer, ServerGrant::decodeList($target['consumers']), true)) {
+            return 'consumer_not_allowed';
+        }
+        $grant = $this->liveGrant($db, $id);
+        if ($grant === null) {
+            return 'revoked';
+        }
+        if (! in_array($consumer, ServerGrant::decodeList($grant['consumers']), true)) {
+            return 'consumer_not_allowed';
+        }
+        if (! self::validMutationFields($fields)) {
+            return 'payload_invalid';
+        }
+        if (! $warmed) {
+            return 'server_key_unavailable';
+        }
+        $includesRef = array_key_exists($ref->field, $fields);
+        $names = array_keys($fields);
+        if (! $includesRef) {
+            $names[] = $ref->field;
+        }
+        try {
+            $stored = $this->storedFields($names);
+        } catch (ServerKeyUnavailable) {
+            return 'server_key_unavailable';
+        } finally {
+            self::wipe($names);
+        }
+        $allowed = ServerGrant::decodeList($grant['fields']);
+        if (array_diff($stored, $allowed) !== []) {
+            return 'field_not_allowed';
+        }
+        if (! $includesRef) {
+            return 'payload_invalid';
+        }
+        if ((new RecipientResolver($this->container))->chainGone($db, 'entry', $entry)) {
+            return 'orphaned';
+        }
+
+        $store = new ObjectStore($this->container, $this->clock);
+        $store->reconcileBeforeWrite('entry', $id);
+        $rekeyer = new Rekeyer($this->container, $this->clock);
+        // Server cannot rotate the DEK. A removed recipient may still hold it until a human drains the queue.
+        if ($rekeyer->isQueued($db, 'entry', $id) || $rekeyer->holdsOldGeneration($db, 'entry', $id)
+            || (int) $entry['version'] !== $expectedVersion) {
+            return 'conflict';
+        }
+        $keyRow = $this->currentKeyRow($db, $entry);
+        if ($keyRow === null) {
+            return 'not_shared';
+        }
+        try {
+            $dek = $this->openDek($entry, $keyRow);
+        } catch (ServerKeyUnavailable) {
+            return 'server_key_unavailable';
+        }
+        $payload = null;
+        $json = '';
+        try {
+            $payload = $this->decryptPayload($entry, $dek);
+            if ($payload === null || ! self::replaceFields($payload, $fields)) {
+                return 'not_found';
+            }
+            try {
+                $json = EntryPayload::encode($payload);
+            } catch (VaultException) {
+                return 'payload_invalid';
+            }
+            $version = $store->reencryptForServer($db, $entry, $expectedVersion, $json, $dek);
+        } finally {
+            sodium_memzero($dek);
+            sodium_memzero($json);
+            if ($payload !== null) {
+                self::wipe($payload);
+            }
+        }
+        if ($version === null) {
+            return 'conflict';
+        }
+        AuditModel::of($this->container, $this->clock)->record('server_write', $cols + [
+            'entry_version' => $version, 'fields' => ServerGrant::encodeList(ServerGrant::fields($stored)),
+        ]);
+        ServerEvents::changed($this->container, $id, $version);
+        return $version;
+    }
+
+    private function storedFields(#[\SensitiveParameter] array $names): array
+    {
+        $key = $this->provider->openFieldMacKey();
+        try {
+            return array_map(
+                static fn (#[\SensitiveParameter] string $name): string => ServerGrant::macField($key, $name),
+                $names
+            );
+        } finally {
+            sodium_memzero($key);
+        }
+    }
+
+    private static function validMutationFields(#[\SensitiveParameter] array $fields): bool
+    {
+        if ($fields === [] || count($fields) > ServerGrant::MAX_FIELDS) {
+            return false;
+        }
+        foreach (array_keys($fields) as $name) {
+            if (! ServerGrant::validName($name) || in_array($name, self::RESERVED_FIELDS, true)
+                || ! is_string($fields[$name]) || strlen($fields[$name]) > 8192 || ! mb_check_encoding($fields[$name], 'UTF-8')) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // Preserve the field order and protection flags. A grant for a field the owner removed may outlive that field.
+    private static function replaceFields(#[\SensitiveParameter] array &$payload, #[\SensitiveParameter] array $fields): bool
+    {
+        if (! is_array($payload['fields'] ?? null)) {
+            return false;
+        }
+        $remaining = count($fields);
+        foreach (ServerGrant::TOP_LEVEL as $name) {
+            if (array_key_exists($name, $fields) && is_string($payload[$name] ?? null)) {
+                sodium_memzero($payload[$name]);
+                $payload[$name] = $fields[$name];
+                $remaining--;
+            }
+        }
+        foreach ($payload['fields'] as &$field) {
+            $name = $field['name'] ?? null;
+            if (is_string($name) && is_string($field['value'] ?? null)
+                && ! in_array($name, ServerGrant::TOP_LEVEL, true) && array_key_exists($name, $fields)) {
+                sodium_memzero($field['value']);
+                $field['value'] = $fields[$name];
+                $remaining--;
+            }
+        }
+        unset($field);
+        return $remaining === 0;
     }
 
     public function describe(#[\SensitiveParameter] string $ref): RefStatus
@@ -240,7 +423,7 @@ class ServerSecrets extends Base implements ServiceSecrets
             return $this->refuse($cols, 'not_shared');
         }
         try {
-            $dek = $this->provider->openSealedDek((string) base64_decode((string) $key['sealed_dek'], true), new DekContext('entry', $ref->entryId, (int) $entry['key_epoch'], ServerPrincipal::ID));
+            $dek = $this->openDek($entry, $key);
         } catch (ServerKeyUnavailable) {
             return $this->refuse($cols, 'server_key_unavailable');
         }
@@ -285,10 +468,7 @@ class ServerSecrets extends Base implements ServiceSecrets
         if ($out['entry'] === null) {
             return ['reason' => 'not_found'] + $out;
         }
-        $out['grant'] = $db->fetchOne(
-            "SELECT * FROM vault_grants WHERE subject_type = 'entry' AND subject_id = ? AND grantee_id = ? AND (expires_at IS NULL OR expires_at > ?)",
-            [$ref->entryId, ServerPrincipal::ID, (int) ($this->clock)()]
-        );
+        $out['grant'] = $this->liveGrant($db, $ref->entryId);
         if ($out['grant'] === null) {
             return ['reason' => $this->lastServerAction($db, $ref->entryId) === 'server_revoke' ? 'revoked' : 'not_shared'] + $out;
         }
@@ -307,6 +487,14 @@ class ServerSecrets extends Base implements ServiceSecrets
             return ['reason' => 'orphaned'] + $out;
         }
         return $out;
+    }
+
+    private function liveGrant(VaultDb $db, int $entryId): ?array
+    {
+        return $db->fetchOne(
+            "SELECT * FROM vault_grants WHERE subject_type = 'entry' AND subject_id = ? AND grantee_id = ? AND (expires_at IS NULL OR expires_at > ?)",
+            [$entryId, ServerPrincipal::ID, (int) ($this->clock)()]
+        );
     }
 
     // R1: a top-level name as is; a custom name as its MAC, the field-MAC key opened only for it and wiped after.
@@ -342,9 +530,15 @@ class ServerSecrets extends Base implements ServiceSecrets
         return $key !== null && (int) $key['key_epoch'] === (int) $entry['key_epoch'] ? $key : null;
     }
 
-    // Step 11: the one field, or null when the entry doesn't decrypt or hasn't got it. Wipes the plaintext JSON and every
-    // decrypted value but the one returned (the caller wipes the DEK).
-    private function field(array $entry, #[\SensitiveParameter] string $dek, SecretRef $ref): ?string
+    private function openDek(array $entry, array $key): string
+    {
+        return $this->provider->openSealedDek(
+            (string) base64_decode((string) $key['sealed_dek'], true),
+            new DekContext('entry', (int) $entry['id'], (int) $entry['key_epoch'], ServerPrincipal::ID)
+        );
+    }
+
+    private function decryptPayload(array $entry, #[\SensitiveParameter] string $dek): ?array
     {
         $json = '';
         try {
@@ -354,11 +548,20 @@ class ServerSecrets extends Base implements ServiceSecrets
                 return null;
             }
             $json = Aead::open($nonce, $ct, $dek, ObjectStore::ad('entry', (int) $entry['id'], (int) $entry['owner_id'], (int) $entry['key_epoch']));
-            $payload = EntryPayload::decode($json);
+            return EntryPayload::decode($json);
         } catch (CryptoException|JsonException|SodiumException|ValueError) {
             return null;
         } finally {
             sodium_memzero($json);
+        }
+    }
+
+    // Step 11: the one field, or null when the entry doesn't decrypt or hasn't got it.
+    private function field(array $entry, #[\SensitiveParameter] string $dek, SecretRef $ref): ?string
+    {
+        $payload = $this->decryptPayload($entry, $dek);
+        if ($payload === null) {
+            return null;
         }
         $value = null;
         if ($ref->isTopLevel()) {

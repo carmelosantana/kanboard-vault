@@ -17,6 +17,12 @@ interface ServiceSecrets
      */
     public function create(string $consumer, int $groupId, #[\SensitiveParameter] string $title, #[\SensitiveParameter] array $fields, ?string $jobRef = null): int;
 
+    /**
+     * Replaces granted fields on a Server-created entry, including the ref's field, and returns the new version.
+     * @param array<string, string> $fields
+     */
+    public function write(string $consumer, #[\SensitiveParameter] string $ref, int $expectedVersion, #[\SensitiveParameter] array $fields, ?string $jobRef = null): int;
+
     /** Whether $ref would be readable, for settings pages: no title, no value, no audit row, no token spent. */
     public function describe(#[\SensitiveParameter] string $ref): RefStatus;
 }

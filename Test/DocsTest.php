@@ -80,7 +80,7 @@ class DocsTest extends Base
     public function testSecurityPageListsServerCreateAndTargetActions(): void
     {
         $security = self::doc('docs/security.md');
-        foreach (['server_target_grant', 'server_target_revoke', 'server_create', 'server_create_denied'] as $action) {
+        foreach (['server_target_grant', 'server_target_revoke', 'server_create', 'server_create_denied', 'server_write', 'server_write_denied'] as $action) {
             $this->assertStringContainsString('| `'.$action.'` |', $security);
         }
     }
