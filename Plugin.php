@@ -91,6 +91,10 @@ class Plugin extends Base
             $this->route->addRoute('vault/'.$action, 'ShareGrantController', $action, 'Vault');
         }
         $this->route->addRoute('vault/grant-server', 'ShareGrantController', 'grantServer', 'Vault');
+        $this->route->addRoute('vault/designate-server-target', 'ShareGrantController', 'designateServerTarget', 'Vault');
+        $this->route->addRoute('vault/revoke-server-target', 'ShareGrantController', 'revokeServerTarget', 'Vault');
+        $this->route->addRoute('vault/server-target.js', 'ShareGrantController', 'serverTargetScript', 'Vault');
+        $this->applicationAccessMap->add('ShareGrantController', ['designateServerTarget', 'revokeServerTarget', 'serverTargetScript'], Role::APP_USER);
         // KeePassXC import (spec: KeePassXC import and export → Import): the page, then start and batch.
         $this->route->addRoute('vault/import', 'ImportController', 'index', 'Vault');
         $this->route->addRoute('vault/import/start', 'ImportController', 'start', 'Vault');

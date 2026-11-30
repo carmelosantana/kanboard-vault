@@ -7,6 +7,7 @@ use Kanboard\Plugin\Vault\Model\GrantModel;
 use Kanboard\Plugin\Vault\Model\ObjectStore;
 use Kanboard\Plugin\Vault\Model\ServerGrant;
 use Kanboard\Plugin\Vault\Model\ServerPrincipal;
+use Kanboard\Plugin\Vault\Model\ServerTarget;
 use Kanboard\Plugin\Vault\Model\VaultException;
 
 // The sharing dialog, revoke and the activity view (spec: UI → The sharing dialog; Entries, groups and grants; Audit →
@@ -47,9 +48,10 @@ class ShareGrantController extends BaseVaultController
     {
         $this->withKey(function (int $userId, #[\SensitiveParameter] string $sk): void {
             $type = $this->type();
+            $id = $this->intParam('id') ?? 0;
             $serverOn = ServerPrincipal::of($this->container)->isOn();
             // The sk maps a Server grant's MACs back to names; Server off means no Server grant, so no key file read.
-            $view = $this->grants()->sharing($userId, $type, $this->intParam('id') ?? 0, $serverOn ? $sk : null);
+            $view = $this->grants()->sharing($userId, $type, $id, $serverOn ? $sk : null);
             $names = [];
             $grants = array_map(fn (array $g): array => $g['kind'] === 'server' ? [
                 'grantee_id' => ServerPrincipal::ID,
@@ -67,9 +69,20 @@ class ShareGrantController extends BaseVaultController
                 'permission' => $g['permission'],
                 'expires_at' => $g['expires_at'],
             ], $view['grants']);
+            $target = [];
+            if ($type === 'group') {
+                $targets = new ServerTarget($this->container);
+                if ($targets->eligible($id)) {
+                    $target = ['server_target' => [
+                        'available' => $serverOn,
+                        'consumers' => ServerGrant::decodeList($targets->live($id)['consumers'] ?? null),
+                    ]];
+                }
+            }
             $this->answer(['grants' => $grants, 'candidates' => $this->directory()->candidates($userId)]
                 + (isset($view['covered_entries']) ? ['covered_entries' => $view['covered_entries']] : [])
-                + ['server' => ['available' => $serverOn && $type === 'entry']]);
+                + ['server' => ['available' => $serverOn && $type === 'entry']]
+                + $target);
         });
     }
 
@@ -119,6 +132,48 @@ class ShareGrantController extends BaseVaultController
                 sodium_memzero($sk);
             }
         });
+    }
+
+    // The target controls use the sharing dialog's template as a same-origin script resource.
+    public function serverTargetScript(): void
+    {
+        $this->respond()->js($this->template->render('Vault:vault/share_dialog', ['serverTargetScript' => true]));
+    }
+
+    public function designateServerTarget(): void
+    {
+        $this->withKey(function (int $ownerId, #[\SensitiveParameter] string $sk): void {
+            $groupId = $this->serverTargetGroup();
+            $consumers = $this->request->getRawValue('consumers');
+            if (! is_string($consumers)) {
+                throw new VaultException('payload_invalid');
+            }
+            (new ServerTarget($this->container))->designate(
+                $ownerId,
+                $groupId,
+                preg_split('/[\s,]+/', $consumers, -1, PREG_SPLIT_NO_EMPTY),
+                $sk
+            );
+            $this->housekeeping()->afterWrite($ownerId, $sk);
+            $this->succeed();
+        });
+    }
+
+    public function revokeServerTarget(): void
+    {
+        $this->withKey(function (int $ownerId, #[\SensitiveParameter] string $sk): void {
+            (new ServerTarget($this->container))->revoke($ownerId, $this->serverTargetGroup(), $sk);
+            $this->housekeeping()->afterWrite($ownerId, $sk);
+            $this->succeed();
+        });
+    }
+
+    private function serverTargetGroup(): int
+    {
+        if ($this->request->getRawValue('type') !== 'group') {
+            throw new VaultException('not_found');
+        }
+        return $this->intParam('id') ?? 0;
     }
 
     public function grant(): void

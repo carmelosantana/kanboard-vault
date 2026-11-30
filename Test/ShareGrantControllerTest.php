@@ -417,6 +417,19 @@ class ShareGrantControllerTest extends Base
         $this->assertSame(1, $xp->query('.//input[@type="hidden"][@name="csrf_token"][@value!=""]', $server)->length);
         $boxes = array_map(fn ($n) => $n->getAttribute('value'), iterator_to_array($xp->query('.//input[@type="checkbox"][@name="fields[]"]', $server)));
         $this->assertSame(ServerGrant::TOP_LEVEL, $boxes);
+        $target = $xp->query('//section[@data-vault-share]//section[@data-vault-server-target]')->item(0);
+        $this->assertNotNull($target);
+        foreach (['designate-server-target', 'revoke-server-target'] as $action) {
+            $form = $xp->query('.//form[@data-vault-form="'.$action.'"][@method="post"]', $target)->item(0);
+            $this->assertNotNull($form);
+            $this->assertSame(1, $xp->query('.//input[@name="csrf_token"][@value!=""]', $form)->length);
+        }
+        $this->assertSame(1, $xp->query('//script[@data-vault-server-target-script][@src!=""]')->length);
+        $script = $this->call(ShareGrantController::class, 'serverTargetScript', 'GET');
+        $this->assertSame(200, $script->status);
+        $this->assertTrue($script->sent);
+        $this->assertStringContainsString('data-vault-share-button', $script->body);
+
     }
 
     // Server on, and alice's entry (the fixture entry has the custom field 'api key').
@@ -480,6 +493,33 @@ class ShareGrantControllerTest extends Base
         $view = $this->post('sharing', ['type' => 'entry', 'id' => $e]);
         $this->assertSame([null, 'password'], $view->json_()['grants'][0]['fields']);
         $this->assertStringNotContainsString($mac, $view->body);
+    }
+
+    public function testServerTargetRequiresCsrfAndUnlock(): void
+    {
+        $this->setUpServer();
+        $this->serverUp = true;
+        $this->enableServer();
+        $body = ['type' => 'group', 'id' => $this->group(), 'consumers' => 'Deploy, Chandler'];
+        $query = 'SELECT * FROM vault_server_targets WHERE group_id = ?';
+
+        $this->assertFailure($this->post('designateServerTarget', $body), 401, 'locked');
+        $this->unlock($this->alice, Fixtures::PASSPHRASE);
+        $this->assertFailure($this->call(ShareGrantController::class, 'designateServerTarget', 'POST', $body), 403, 'forbidden');
+        $this->assertNull($this->row($query, [$body['id']]));
+        $this->assertSame([], $this->auditRows('server_target_grant'));
+
+        $this->assertSame(['ok' => true], $this->post('designateServerTarget', $body)->json_());
+        $this->assertSame(['available' => true, 'consumers' => ['Chandler', 'Deploy']], $this->post('sharing', $body)->json_()['server_target']);
+        $this->assertFailure($this->call(ShareGrantController::class, 'revokeServerTarget', 'POST', $body), 403, 'forbidden');
+        $this->sid = 'php-session-locked';
+        $this->assertFailure($this->post('revokeServerTarget', $body), 401, 'locked');
+        $this->assertNull($this->row($query, [$body['id']])['revoked_at']);
+        $this->assertSame([], $this->auditRows('server_target_revoke'));
+
+        $this->unlock($this->alice, Fixtures::PASSPHRASE);
+        $this->assertSame(['ok' => true], $this->post('revokeServerTarget', $body)->json_());
+        $this->assertSame(['available' => true, 'consumers' => []], $this->post('sharing', $body)->json_()['server_target']);
     }
 
     // The grant-server endpoint is a POST with the CSRF token from an unlocked session, takes an entry id only, needs
