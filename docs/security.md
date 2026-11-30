@@ -76,6 +76,10 @@ The audit log records changes to a group's Server target with the owner ID, grou
 |---|---|
 | `server_target_grant` | The owner designates a target or changes its consumer list. |
 | `server_target_revoke` | The owner revokes the target. |
+| `server_create` | A permitted consumer creates an entry. The row records the consumer, entry ID, version, supplied field identifiers and optional job reference. Custom field identifiers are MACs. |
+| `server_create_denied` | A create request is refused. The row records the group ID, consumer, optional job reference and refusal reason when available. |
+
+Create can report `no_target` when the group has no live Server target and `payload_invalid` when the fields or request metadata are invalid.
 
 ### Metadata leakage
 
@@ -88,7 +92,7 @@ These are stored in plaintext, by design:
 - per audit action: actor ids, target user ids, object types and ids, one-time-link id hashes, truncated IPs, browser
   and OS family, and counts (objects rotated, imported or exported, objects behind a refused agent enrolment,
   aggregated rate-limit refusals);
-- with Server sharing: consumer names (on each share and each read), field names (top-level names in plaintext,
+- with Server sharing: consumer names (on target, share, read and create actions), field names (top-level names in plaintext,
   custom field names (as MACs): keyed hashes under a key sealed to Server), rates, read times (each `server_read`
   row's time), entry versions, job refs, correlation ids, refusal reasons and counts (on `server_read_denied` and the
   other `*_denied` rows: a reason such as `orphaned`, `revoked` or `rate_limited` shows share state and consumer

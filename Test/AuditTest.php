@@ -106,6 +106,8 @@ class AuditTest extends Base
             'server_revoke_denied' => $denied,
             'server_target_grant' => $serverGrant,
             'server_target_revoke' => $serverGrant,
+            'server_create' => ['object_type', 'object_id', 'entry_version', 'consumer', 'job_ref', 'correlation_id', 'fields'],
+            'server_create_denied' => ['object_type', 'object_id', 'consumer', 'job_ref', 'correlation_id', 'reason'],
             'orphan_quarantine' => ['object_type', 'object_id', 'old_owner_id', 'correlation_id'],
             'orphan_claim' => ['actor_user_id', 'object_type', 'object_id', 'old_owner_id', 'new_owner_id', 'key_epoch', 'correlation_id'],
             'orphan_claim_denied' => $denied,
@@ -118,8 +120,8 @@ class AuditTest extends Base
         };
         $this->assertSame($norm($expected), $norm(AuditModel::ALLOW));
         // The spec's Actions table lists these 27, plus integrity_error (R37), unlock_refused (R72) and enroll_refused,
-        // plus the spec's Server and orphan actions and their denied variants (11) and the two Server target actions.
-        $this->assertCount(43, AuditModel::ALLOW);
+        // plus the spec's Server and orphan actions and their denied variants (11) and four Server target and creation actions.
+        $this->assertCount(45, AuditModel::ALLOW);
     }
 
     public static function actions(): array
@@ -670,8 +672,8 @@ class AuditTest extends Base
     public function testReasonsAreTheRefusalsAndTheGrantFailures(): void
     {
         $this->assertSame(['server_off', 'server_key_unavailable', 'not_shared', 'consumer_not_allowed', 'field_not_allowed',
-            'rate_limited', 'revoked', 'not_found', 'orphaned', 'not_allowed', 'payload_invalid', 'not_enrolled',
-            'integrity_error', 'conflict', 'locked', 'unlock_failed', 'busy', 'https_required', 'failed'], AuditModel::REASONS);
+            'rate_limited', 'revoked', 'not_found', 'orphaned', 'no_target', 'conflict', 'payload_invalid', 'not_allowed', 'not_enrolled',
+            'integrity_error', 'locked', 'unlock_failed', 'busy', 'https_required', 'failed'], AuditModel::REASONS);
     }
 
     // Requirement 18: every refusal writes its row, so a code outside REASONS is recorded as the generic 'failed',

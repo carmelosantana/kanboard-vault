@@ -94,6 +94,107 @@ class ServerSecrets extends Base implements ServiceSecrets
         }
     }
 
+    public function create(string $consumer, int $groupId, #[\SensitiveParameter] string $title, #[\SensitiveParameter] array $fields, ?string $jobRef = null): int
+    {
+        $jobRefValid = $jobRef === null || preg_match(AuditModel::JOB_REF, $jobRef) === 1;
+        $cols = [
+            'actor_kind' => 'server',
+            'consumer' => ServerGrant::validConsumer($consumer) ? $consumer : null,
+            'job_ref' => $jobRefValid ? $jobRef : null,
+        ];
+        $payload = ['title' => $title, 'fields' => []];
+        $names = array_keys($fields);
+        $lock = new VaultLock($this->container);
+        try {
+            try {
+                if (! $jobRefValid || $fields === [] || count($fields) > ServerGrant::MAX_FIELDS) {
+                    throw new VaultException('payload_invalid');
+                }
+                foreach ($names as $name) {
+                    if (! ServerGrant::validName($name) || ! is_string($fields[$name]) || strlen($fields[$name]) > 8192) {
+                        throw new VaultException('payload_invalid');
+                    }
+                    if (in_array($name, ServerGrant::TOP_LEVEL, true)) {
+                        $payload[$name] = $fields[$name];
+                    } else {
+                        $payload['fields'][] = ['name' => $name, 'value' => $fields[$name], 'protected' => true];
+                    }
+                }
+                $payload = EntryPayload::validate($payload);
+            } catch (VaultException) {
+                $lock->exclusive(fn (): string => $this->denyCreate($groupId, $cols, 'payload_invalid'));
+                throw new ServiceSecretException('payload_invalid');
+            }
+
+            $warmed = $this->warm();
+            $result = $lock->exclusive(function () use ($groupId, &$payload, &$names, $cols, $warmed): int|string {
+                return $this->createLocked($groupId, $payload, $names, $cols, $warmed);
+            });
+            if (is_string($result)) {
+                throw new ServiceSecretException($result);
+            }
+            return $result;
+        } finally {
+            // Copy values out of the caller's map before wiping, since it can contain references.
+            foreach ($fields as $value) {
+                if (is_string($value)) {
+                    sodium_memzero($value);
+                }
+            }
+            unset($fields, $name, $value);
+            self::wipe($payload);
+            self::wipe($names);
+            sodium_memzero($title);
+        }
+    }
+
+    // A refused request returns its reason so the outer lock can commit the denied audit row.
+    private function createLocked(int $groupId, #[\SensitiveParameter] array $payload, #[\SensitiveParameter] array $names, array $cols, bool $warmed): int|string
+    {
+        if (! ServerPrincipal::of($this->container)->isOn()) {
+            return $this->denyCreate($groupId, $cols, 'server_off');
+        }
+        $target = (new ServerTarget($this->container, $this->clock))->live($groupId);
+        if ($target === null) {
+            return $this->denyCreate($groupId, $cols, 'no_target');
+        }
+        $consumer = $cols['consumer'];
+        if (! in_array($consumer, ServerGrant::decodeList($target['consumers']), true)) {
+            return $this->denyCreate($groupId, $cols, 'consumer_not_allowed');
+        }
+        if (! $warmed) {
+            return $this->denyCreate($groupId, $cols, 'server_key_unavailable');
+        }
+        try {
+            $key = $this->provider->openFieldMacKey();
+        } catch (ServerKeyUnavailable) {
+            return $this->denyCreate($groupId, $cols, 'server_key_unavailable');
+        }
+        try {
+            $stored = ServerGrant::fields(array_map(
+                static fn (#[\SensitiveParameter] string $name): string => ServerGrant::macField($key, $name),
+                $names
+            ));
+        } finally {
+            sodium_memzero($key);
+        }
+
+        $entryId = (new ObjectStore($this->container, $this->clock))->createEntryForServer($groupId, $payload, [$consumer], $stored);
+        AuditModel::of($this->container, $this->clock)->record('server_create', $cols + [
+            'object_type' => 'entry', 'object_id' => $entryId, 'entry_version' => 1, 'fields' => ServerGrant::encodeList($stored),
+        ]);
+        ServerEvents::changed($this->container, $entryId, 1);
+        return $entryId;
+    }
+
+    private function denyCreate(int $groupId, array $cols, string $reason): string
+    {
+        AuditModel::of($this->container, $this->clock)->record('server_create_denied', $cols + [
+            'object_type' => 'group', 'object_id' => $groupId > 0 ? $groupId : null, 'reason' => $reason,
+        ]);
+        return $reason;
+    }
+
     public function describe(#[\SensitiveParameter] string $ref): RefStatus
     {
         $parsed = SecretRef::parse($ref);
@@ -306,13 +407,15 @@ class ServerSecrets extends Base implements ServiceSecrets
 
     // The key file is read before the vault lock is taken (no file I/O under the global lock). A failure here is left
     // to the locked steps, which report it in order.
-    private function warm(): void
+    private function warm(): bool
     {
         if ($this->provider instanceof FileKeyProvider) {
             try {
                 $this->provider->warm();
             } catch (ServerKeyUnavailable) {
+                return false;
             }
         }
+        return true;
     }
 }

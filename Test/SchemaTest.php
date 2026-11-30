@@ -92,6 +92,33 @@ class SchemaTest extends Base
         $this->assertSame(0, $db->table('vault_server_targets')->eq('group_id', $groupId)->count());
     }
 
+    public function testVersion7DefaultsExistingAndNewEntriesToHumanCreated(): void
+    {
+        $db = $this->container['db'];
+        $pdo = $db->getConnection();
+        $dialect = match ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME)) {
+            'mysql' => 'Mysql',
+            'pgsql' => 'Postgres',
+            default => 'Sqlite',
+        };
+        require_once __DIR__.'/../Schema/'.$dialect.'.php';
+        for ($v = 1; $v <= 6; $v++) {
+            call_user_func('Kanboard\Plugin\Vault\Schema\version_'.$v, $pdo);
+        }
+        foreach (['vault_principals', 'vault_groups', 'vault_entries'] as $table) {
+            $this->assertTrue($db->table($table)->insert(self::ROWS[$table]));
+        }
+        $this->assertArrayNotHasKey('server_created', vault_test_column_info($pdo, 'vault_entries'));
+
+        \Kanboard\Plugin\Vault\Schema\version_7($pdo);
+
+        [$default, $notNull] = vault_test_column_info($pdo, 'vault_entries')['server_created'];
+        $this->assertSame('0', $default);
+        $this->assertTrue($notNull);
+        $this->assertTrue($db->table('vault_entries')->insert(self::ROWS['vault_entries']));
+        $this->assertSame([0, 0], array_map('intval', $db->table('vault_entries')->asc('id')->findAllByColumn('server_created')));
+    }
+
     public function testVaultMetaSeedIsIdempotent(): void
     {
         $this->migrate();
@@ -232,7 +259,8 @@ class SchemaTest extends Base
         $tables = array_merge(['vault_meta'], array_keys(self::ROWS));
         foreach (['Sqlite', 'Mysql', 'Postgres'] as $d) {
             $src = file_get_contents(__DIR__."/../Schema/$d.php");
-            $this->assertStringContainsString('const VERSION = 6;', $src, $d);
+            $this->assertStringContainsString('const VERSION = 7;', $src, $d);
+            $this->assertStringContainsString('function version_7($pdo)', $src, $d);
             $this->assertStringContainsString('function version_6($pdo)', $src, $d);
             $this->assertStringContainsString('function version_1($pdo)', $src, $d);
             $this->assertStringContainsString('function version_2($pdo)', $src, $d);
@@ -513,7 +541,7 @@ class SchemaTest extends Base
         $handler = new \Kanboard\Core\Plugin\SchemaHandler($this->container);
         $this->assertSame(0, $handler->getSchemaVersion('Vault'));
         $handler->migrateSchema('Vault');
-        $this->assertSame(6, $handler->getSchemaVersion('Vault'));
+        $this->assertSame(7, $handler->getSchemaVersion('Vault'));
 
         $this->assertSame($user, (int) $pdo->query('SELECT live_user_id FROM vault_principals')->fetchColumn());
         foreach (['org_pk', 'last_purge_at'] as $c) {

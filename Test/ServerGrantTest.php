@@ -449,7 +449,7 @@ class ServerGrantTest extends Base
             $this->assertSame($r, (new ServiceSecretException($r))->reason());
         }
         $this->assertSame(['server_off', 'server_key_unavailable', 'not_shared', 'consumer_not_allowed', 'field_not_allowed',
-            'rate_limited', 'revoked', 'not_found', 'orphaned'], ServiceSecretException::REASONS);
+            'rate_limited', 'revoked', 'not_found', 'orphaned', 'no_target', 'conflict', 'payload_invalid'], ServiceSecretException::REASONS);
         $this->expectException(LogicException::class);
         new ServiceSecretException('bogus');
     }

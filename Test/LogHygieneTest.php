@@ -117,9 +117,9 @@ class LogHygieneTest extends Base
         return $a;
     }
 
-    // Task 9: Server sharing on, one allowed read and one read per refusal. Every refusal is logged as a consumer would
+    // Server sharing on, one allowed read and one service call per refusal. Every refusal is logged as a consumer would
     // log it, and the value is dumped to the PHP error log the careless ways (print_r, var_export).
-    private function serverReads(string $aliceSk): void
+    private function serverOperations(string $aliceSk): void
     {
         $this->enableServer();
         $s = $this->store();
@@ -140,32 +140,43 @@ class LogHygieneTest extends Base
 
         $refused = [];
         // A fresh provider each time: it reads the key file as it is then.
-        $refuse = function (string $reason, string $consumer, string $ref) use (&$refused): void {
+        $refuse = function (string $reason, callable $operation) use (&$refused): void {
             try {
-                $this->serverSecrets()->read($consumer, $ref);
-                $this->fail("$reason: read succeeded");
+                $operation();
+                $this->fail("$reason: operation succeeded");
             } catch (ServiceSecretException $x) {
                 $this->assertSame($reason, $x->reason());
                 $this->container['logger']->error((string) $x);
                 $refused[] = $reason;
             }
         };
-        $refuse('rate_limited', 'CveHunter', $field);
-        $refuse('not_found', 'CveHunter', 'vault://'.$e.'/'.rawurlencode(Fixtures::FIELD_NAME).'@2');
-        $refuse('consumer_not_allowed', 'Lifeboat', $field);
-        $refuse('field_not_allowed', 'CveHunter', 'vault://'.$e.'/username');
-        $refuse('not_shared', 'CveHunter', 'vault://'.$unshared.'/password');
+        $refuseRead = fn (string $reason, string $consumer, string $ref) =>
+            $refuse($reason, fn () => $this->serverSecrets()->read($consumer, $ref));
+        $refuseRead('rate_limited', 'CveHunter', $field);
+        $refuseRead('not_found', 'CveHunter', $field.'@2');
+        $refuseRead('consumer_not_allowed', 'Lifeboat', $field);
+        $refuseRead('field_not_allowed', 'CveHunter', 'vault://'.$e.'/username');
+        $refuseRead('not_shared', 'CveHunter', 'vault://'.$unshared.'/password');
         $key = (string) file_get_contents($this->keyPath);
         file_put_contents($this->keyPath, random_bytes(32));
-        $refuse('server_key_unavailable', 'CveHunter', 'vault://'.$bobEntry.'/password');
+        $refuseRead('server_key_unavailable', 'CveHunter', 'vault://'.$bobEntry.'/password');
         file_put_contents($this->keyPath, $key);
         $this->container['userModel']->remove($this->bob);
-        $refuse('orphaned', 'CveHunter', 'vault://'.$bobEntry.'/password');
+        $refuseRead('orphaned', 'CveHunter', 'vault://'.$bobEntry.'/password');
         $this->grants()->revoke($this->alice, 'entry', $e, ServerPrincipal::ID, $aliceSk);
-        $refuse('revoked', 'CveHunter', $field);
+        $refuseRead('revoked', 'CveHunter', $field);
+
+        $title = 'VaultFixtureSecret-create-title';
+        $name = 'VaultFixtureSecret-create-field';
+        $secret = 'VaultFixtureSecret-create-value';
+        array_push($this->generated, $title, $name, $secret);
+        $refuse('no_target', fn () => $this->serverSecrets()->create('CveHunter', $g, $title, [$name => $secret]));
+        $refuse('payload_invalid', fn () => $this->serverSecrets()->create('CveHunter', $g, $title, [$name => str_pad($secret, 8193, 'x')]));
+
         $this->server()->disable(self::ADMIN);
-        $refuse('server_off', 'CveHunter', $field);
-        $this->assertEqualsCanonicalizing(ServiceSecretException::REASONS, $refused, 'every refusal ran');
+        $refuseRead('server_off', 'CveHunter', $field);
+        // Task 4 removes this exclusion when write() can return conflict.
+        $this->assertEqualsCanonicalizing(array_diff(ServiceSecretException::REASONS, ['conflict']), $refused, 'every refusal ran');
     }
 
     private function runEveryService(): void
@@ -224,7 +235,7 @@ class LogHygieneTest extends Base
         $this->grants()->revoke($this->alice, 'group', $g1, $this->bob, $sk);
         $this->assertVaultError('not_found', fn () => $s->readField($this->bob, $e, 'password', $bobSk));
 
-        $this->serverReads($sk);
+        $this->serverOperations($sk);
 
         // Recovery code: create, use (with a hardware key it removes).
         $code = $this->recovery()->createCode($this->alice, $sk);

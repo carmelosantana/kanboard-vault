@@ -1,7 +1,7 @@
 <?php
 namespace Kanboard\Plugin\Vault\Schema;
 
-const VERSION = 6;
+const VERSION = 7;
 
 // Binary values are base64 TEXT; timestamps are Unix seconds.
 // Ownership references to users(id) cascade; provenance columns (created_by, granted_by, audit actor/target) are SET NULL.
@@ -484,6 +484,11 @@ function version_6($pdo)
         FOREIGN KEY(created_by) REFERENCES users(id) ON DELETE SET NULL
     )');
     $pdo->exec('CREATE UNIQUE INDEX IF NOT EXISTS vault_server_targets_live_group_idx ON vault_server_targets(group_id) WHERE revoked_at IS NULL');
+}
+
+function version_7($pdo)
+{
+    $pdo->exec('ALTER TABLE vault_entries ADD COLUMN server_created INTEGER NOT NULL DEFAULT 0');
 }
 
 // Copies $table into "<table>_v2" (created by $createSql) for rows whose $principalColumn names a principal,

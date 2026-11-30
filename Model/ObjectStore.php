@@ -107,28 +107,51 @@ class ObjectStore extends Base
                 (new Purger($this->container))->sweepDisabledAgents($this->now());
                 $this->requirePermission('group', $groupId, $actorId, self::CAN_EDIT);
                 $this->grants()->reconcileExpired('group', $groupId);
-                $group = $this->fetchObject($db, 'group', $groupId) ?? throw new VaultException('not_found');
-                $ownerId = (int) $group['owner_id'];
-                $now = $this->now();
-                $id = $db->insert('vault_entries', [
-                    'group_id' => $groupId,
-                    'owner_id' => $ownerId,
-                    'created_by' => $actorId,
-                    'version' => 1,
-                    'key_epoch' => 1,
-                    'nonce' => '',
-                    'ciphertext' => '',
-                    'crypto_v' => self::CRYPTO_V,
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ]);
-                $this->sealNew($db, 'entry', $id, $ownerId, $json);
+                $id = $this->insertEntry($db, $groupId, $actorId, $json);
                 $this->audit('create', $actorId, 'entry', $id);
                 return $id;
             });
         } finally {
             sodium_memzero($json);
         }
+    }
+
+    // The caller holds the exclusive lock and has checked the live target and payload.
+    public function createEntryForServer(int $groupId, #[\SensitiveParameter] array $payload, array $consumers, array $storedFields): int
+    {
+        $json = EntryPayload::encode($payload);
+        unset($payload);
+        try {
+            $db = $this->vdb();
+            return $this->insertEntry($db, $groupId, null, $json,
+                fn (int $entryId, #[\SensitiveParameter] string $dek) =>
+                    $this->grants()->grantServerInternal($db, $entryId, $consumers, $storedFields, 1, $dek)
+            );
+        } finally {
+            sodium_memzero($json);
+        }
+    }
+
+    private function insertEntry(VaultDb $db, int $groupId, ?int $actorId, #[\SensitiveParameter] string $json, ?callable $grantServer = null): int
+    {
+        $group = $this->fetchObject($db, 'group', $groupId) ?? throw new VaultException('not_found');
+        $ownerId = (int) $group['owner_id'];
+        $now = $this->now();
+        $id = $db->insert('vault_entries', [
+            'group_id' => $groupId,
+            'owner_id' => $ownerId,
+            'created_by' => $actorId,
+            'server_created' => $actorId === null ? 1 : 0,
+            'version' => 1,
+            'key_epoch' => 1,
+            'nonce' => '',
+            'ciphertext' => '',
+            'crypto_v' => self::CRYPTO_V,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        $this->sealNew($db, 'entry', $id, $ownerId, $json, $grantServer);
+        return $id;
     }
 
     /** @return array{id:int,group_id:int,owner_id:int,version:int,key_epoch:int,created_at:int,updated_at:int,payload:array} */
@@ -631,7 +654,7 @@ class ObjectStore extends Base
 
     // Fresh DEK, payload sealed under it, DEK sealed to every effective recipient at their current key_gen.
     // The row was inserted first so its id is in the AD (all inside the caller's exclusive transaction).
-    private function sealNew(VaultDb $db, string $type, int $id, int $ownerId, #[\SensitiveParameter] string $json): void
+    private function sealNew(VaultDb $db, string $type, int $id, int $ownerId, #[\SensitiveParameter] string $json, ?callable $grantServer = null): void
     {
         $dek = random_bytes(Sealer::DEK_BYTES);
         try {
@@ -641,6 +664,9 @@ class ObjectStore extends Base
                 [base64_encode($box['nonce']), base64_encode($box['ct']), $id]
             );
             $this->rekeyer()->sealTo($db, $type, $id, 1, $dek, $this->effectiveRecipients($type, $id), false, true);
+            if ($grantServer !== null) {
+                $grantServer($id, $dek);
+            }
         } finally {
             sodium_memzero($dek);
         }

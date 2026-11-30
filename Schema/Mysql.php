@@ -1,7 +1,7 @@
 <?php
 namespace Kanboard\Plugin\Vault\Schema;
 
-const VERSION = 6;
+const VERSION = 7;
 
 // Binary values are base64 TEXT (entry and group ciphertext LONGTEXT); timestamps are Unix seconds.
 // Ownership references to users(id) cascade; provenance columns (created_by, granted_by, audit actor/target) are SET NULL.
@@ -377,6 +377,11 @@ function version_6($pdo)
         FOREIGN KEY(owner_id) REFERENCES vault_principals(user_id) ON DELETE CASCADE,
         FOREIGN KEY(created_by) REFERENCES users(id) ON DELETE SET NULL
     ) ENGINE=InnoDB CHARSET=utf8mb4');
+}
+
+function version_7($pdo)
+{
+    add_column($pdo, 'vault_entries', 'server_created', 'TINYINT(1) NOT NULL DEFAULT 0');
 }
 
 function column_exists($pdo, string $table, string $column): bool

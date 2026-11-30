@@ -103,22 +103,13 @@ class GrantModel extends Base
                 }
                 $this->requireUnlockedOwner($db, 'entry', $entryId, $ownerId, $ownerSk);
                 $stored = ServerGrant::fields($custom === [] ? $fields : $this->macFields($entryId, $ownerId, $ownerSk, $fields, $custom));
-                $settings = new VaultSettings($this->container, null, $this->clock);
-                $cols = [
-                    'permission' => ObjectStore::READ,
-                    'granted_by' => $ownerId,
-                    'expires_at' => null,
-                    'consumers' => ServerGrant::encodeList($consumers),
-                    'fields' => ServerGrant::encodeList($stored),
-                    'rate_per_hour' => ServerGrant::rate($ratePerHour, ServerGrant::DEFAULT_RATE, (int) $settings->get('vault_server_rate_max')),
-                    'rate_burst' => ServerGrant::rate($rateBurst, ServerGrant::DEFAULT_BURST, (int) $settings->get('vault_server_burst_max')),
-                ];
+                $cols = $this->serverGrantColumns($ownerId, $consumers, $stored, $ratePerHour, $rateBurst);
                 $existing = $db->fetchOne(
                     "SELECT id FROM vault_grants WHERE subject_type = 'entry' AND subject_id = ? AND grantee_id = ?",
                     [$entryId, ServerPrincipal::ID]
                 );
                 if ($existing === null) {
-                    $db->insert('vault_grants', ['subject_type' => 'entry', 'subject_id' => $entryId, 'grantee_id' => ServerPrincipal::ID, 'created_at' => $this->now()] + $cols);
+                    $this->insertServerGrant($db, $entryId, $cols);
                 } else {
                     $db->execute(
                         'UPDATE vault_grants SET '.implode(', ', array_map(static fn (string $c): string => $c.' = ?', array_keys($cols))).' WHERE id = ?',
@@ -135,6 +126,34 @@ class GrantModel extends Base
             $this->recordDenied('server_grant_denied', $ownerId, 'entry', $entryId, $e);
             throw $e;
         }
+    }
+
+    // A newly sealed entry in the caller's exclusive transaction, with canonical consumers and field identifiers.
+    public function grantServerInternal(VaultDb $db, int $entryId, array $consumers, array $storedFields, int $epoch, #[\SensitiveParameter] string $dek): void
+    {
+        $this->insertServerGrant($db, $entryId, $this->serverGrantColumns(null, $consumers, $storedFields, null, null));
+        $this->rekeyer()->sealTo($db, 'entry', $entryId, $epoch, $dek, [ServerPrincipal::ID], false, true);
+    }
+
+    private function serverGrantColumns(?int $grantedBy, array $consumers, array $fields, ?int $ratePerHour, ?int $rateBurst): array
+    {
+        $settings = new VaultSettings($this->container, null, $this->clock);
+        return [
+            'permission' => ObjectStore::READ,
+            'granted_by' => $grantedBy,
+            'expires_at' => null,
+            'consumers' => ServerGrant::encodeList($consumers),
+            'fields' => ServerGrant::encodeList($fields),
+            'rate_per_hour' => ServerGrant::rate($ratePerHour, ServerGrant::DEFAULT_RATE, (int) $settings->get('vault_server_rate_max')),
+            'rate_burst' => ServerGrant::rate($rateBurst, ServerGrant::DEFAULT_BURST, (int) $settings->get('vault_server_burst_max')),
+        ];
+    }
+
+    private function insertServerGrant(VaultDb $db, int $entryId, array $cols): void
+    {
+        $db->insert('vault_grants', [
+            'subject_type' => 'entry', 'subject_id' => $entryId, 'grantee_id' => ServerPrincipal::ID, 'created_at' => $this->now(),
+        ] + $cols);
     }
 
     // The sharing dialog's view of one object, for its owner only (not_found otherwise, like every refusal): the direct
