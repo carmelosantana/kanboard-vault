@@ -41,10 +41,10 @@ class DocsTest extends Base
         foreach (['VAULT_SERVER_KEY_FILE', 'vaultSecrets', 'vault://<entry_id>/<field>', 'srvread:', 'vault.secret.changed', 'vault.secret.revoked'] as $s) {
             $this->assertStringContainsString($s, $server, $s);
         }
-        $createReasons = ['no_target', 'conflict', 'payload_invalid'];
         $this->assertCount(12, ServiceSecretException::REASONS);
-        foreach (array_diff(ServiceSecretException::REASONS, $createReasons) as $reason) {
-            $this->assertStringContainsString('`'.$reason.'`', $server, $reason);
+        $refusals = self::section($server, '### Refusals');
+        foreach (ServiceSecretException::REASONS as $reason) {
+            $this->assertStringContainsString('| `'.$reason.'` |', $refusals, $reason);
         }
     }
 
@@ -77,9 +77,9 @@ class DocsTest extends Base
         }
     }
 
-    public function testSecurityPageListsServerCreateAndTargetActions(): void
+    public function testSecurityPageListsServerWriteActions(): void
     {
-        $security = self::doc('docs/security.md');
+        $security = self::section(self::doc('docs/security.md'), '### Server writes');
         foreach (['server_target_grant', 'server_target_revoke', 'server_create', 'server_create_denied', 'server_write', 'server_write_denied'] as $action) {
             $this->assertStringContainsString('| `'.$action.'` |', $security);
         }

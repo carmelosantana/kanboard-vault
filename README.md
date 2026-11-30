@@ -276,6 +276,19 @@ Once a consumer stores a `vault://` ref, any failure means it has no credential:
 unavailable, revoked, not allowed, rate-limited. Show the reason on the plugin's settings page, log it, and never
 fall back to an old plain or env value. Plugins list Vault in `recommends`, never `requires`.
 
+### Creating and replacing credentials
+
+With Server sharing on, a group owner can designate a Server target in the group's sharing dialog and list the
+consumer plugins that may write there. An allowed consumer calls `create($consumer, $groupId, $title, $fields, $jobRef)`
+on `vaultSecrets` with a map of field names to string values and an optional job ref. Vault reserves `title`, `tags`,
+`expires_at` and `fields` as map keys. The call returns an entry ID at version 1. Store a `vault://<entry_id>/<field>`
+ref for a supplied field and keep track of the version. To replace
+existing granted fields, call `write($consumer, $ref, $expectedVersion, $fields, $jobRef)` with a map that includes
+the ref's field. The call returns the new version. Both calls run without an unlocked Vault and return only the ID
+or version. On `conflict`, check the current version before retrying. A pending re-key requires the owner's next
+unlock. Revoking the target stops creation and replacement in that group. Existing read grants remain until revoked
+individually. See [Server writes](docs/security.md#server-writes) for the security and audit details.
+
 ### Refusals
 
 Every refusal is a `ServiceSecretException` whose message, and `reason()`, is one of these strings and nothing else.
@@ -283,17 +296,20 @@ It carries no title, value, path or previous exception.
 
 | Reason | When |
 |---|---|
-| `not_found` | The ref doesn't parse (P1 has no `@<version>`), the entry doesn't exist, it has no such field, or it doesn't decrypt. |
+| `not_found` | The ref doesn't parse (P1 has no `@<version>`), the entry doesn't exist, it has no such field, or it doesn't decrypt. Writes to human-created entries also return this reason. |
 | `server_off` | Server sharing is off. |
-| `revoked` | The entry has no Server share, and its last Server share action was a revoke. |
+| `revoked` | The entry has no live Server share. For reads, its last Server share action must also have been a revoke. |
 | `not_shared` | The entry has no Server share (never shared), or Server's key row is missing or stale. |
-| `consumer_not_allowed` | The consumer isn't in the share's consumers. |
+| `consumer_not_allowed` | The consumer isn't listed on the required Server share or Server target. |
 | `field_not_allowed` | The field isn't in the share's fields. |
 | `server_key_unavailable` | The key file is missing, unsafe or not the right one (also when a custom field's name key won't open). |
 | `orphaned` | The entry's owner, or the owner of a group above it, was deleted. See [Orphans](#orphans-quarantine-claim-destroy). |
 | `rate_limited` | The bucket `srvread:<consumer>:<entry_id>` is empty. |
+| `no_target` | The group has no live Server target for creation or replacement. |
+| `conflict` | The entry version changed or the entry has a pending re-key. |
+| `payload_invalid` | The title, field map or job ref supplied to create or write is invalid, or the replacement omits the ref's field. |
 
-Vault checks in this order and reports the first step that fails: the ref parses, the job ref is valid (see above), Server is on, the entry exists, a live Server share (`revoked` or `not_shared`), the
+For a read, Vault checks in this order and reports the first step that fails: the ref parses, the job ref is valid (see above), Server is on, the entry exists, a live Server share (`revoked` or `not_shared`), the
 consumer, the field, no owner gone (`orphaned`), a rate token, Server's key row at the entry's key epoch
 (`not_shared`), the key opens (`server_key_unavailable`), the entry decrypts and has the field (`not_found`).
 

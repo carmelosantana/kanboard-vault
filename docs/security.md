@@ -70,6 +70,24 @@ buffer nothing else shares, and it is zeroed (`sodium_memzero`) when the `Secret
 The key file is stricter than Matinee's `KeyStore`, which follows path components and repairs a loose mode with
 `chmod`. Dropping that repair is a follow-up in Matinee.
 
+### Server writes
+
+With Server sharing enabled, an unlocked owner can designate their group as a Server target and list the consumers
+that may write there. An allowed consumer can create an entry while Vault is locked. The group owner owns the entry,
+and Vault seals it to the group's recipients and to Server. Vault gives the creating consumer a Server read grant
+for the fields it supplied. Server never gains write access to human-created entries, even when they are shared with
+Server or moved into a target group.
+
+To replace fields, the consumer must be on both the group's live target and the entry's live Server grant. Every
+replacement field, including the field named in the ref, must already exist and be covered by the grant. The caller
+must supply the current entry version. A stale version or pending re-key returns `conflict`. A pending re-key blocks
+replacement until the owner's next unlock processes it. Revoking a target stops new entries and replacements in the
+group. Existing Server read grants stay active until revoked one by one.
+
+Create can refuse with `payload_invalid`, `server_off`, `no_target`, `consumer_not_allowed` or
+`server_key_unavailable`. Write can also refuse with `not_found`, `revoked`, `field_not_allowed`, `orphaned`,
+`conflict` or `not_shared`. See the [consumer refusal table](../README.md#refusals) for the conditions.
+
 The audit log records changes to a group's Server target with the owner ID, group ID, consumer names and a correlation ID.
 
 | Audit action | When recorded |
@@ -81,9 +99,9 @@ The audit log records changes to a group's Server target with the owner ID, grou
 | `server_write` | A permitted consumer replaces fields on a Server-created entry. The row records the entry ID, new version, consumer, updated field identifiers and optional job reference. Custom field identifiers are MACs. |
 | `server_write_denied` | A write request is refused. The row records the entry ID, consumer, optional job reference and refusal reason when available. |
 
-Create can report `no_target` when the group has no live Server target and `payload_invalid` when the fields or request metadata are invalid.
-Write requires a live target, an entry grant and the current entry version. A stale version or a pending re-key
-returns `conflict`. To clear a pending re-key, an owner can unlock Vault before the consumer retries.
+Vault keeps no version history for Server writes. Version history is planned for phase 2. The `server_write` row
+records the new version. The old version is the recorded version minus one. Audit rows contain no titles or
+credential values.
 
 ### Metadata leakage
 
