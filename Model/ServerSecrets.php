@@ -44,6 +44,8 @@ use ValueError;
 // name is audited only as its MAC. The key file is read before the lock is taken.
 class ServerSecrets extends Base implements ServiceSecrets
 {
+    private const RESERVED_FIELDS = ['title', 'tags', 'expires_at', 'fields'];
+
     private Closure $clock;
 
     public function __construct($container, private KeyProvider $provider, ?callable $clock = null)
@@ -111,7 +113,8 @@ class ServerSecrets extends Base implements ServiceSecrets
                     throw new VaultException('payload_invalid');
                 }
                 foreach ($names as $name) {
-                    if (! ServerGrant::validName($name) || ! is_string($fields[$name]) || strlen($fields[$name]) > 8192) {
+                    if (! ServerGrant::validName($name) || in_array($name, self::RESERVED_FIELDS, true)
+                        || ! is_string($fields[$name]) || strlen($fields[$name]) > 8192) {
                         throw new VaultException('payload_invalid');
                     }
                     if (in_array($name, ServerGrant::TOP_LEVEL, true)) {

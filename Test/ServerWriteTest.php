@@ -34,6 +34,11 @@ class ServerWriteTest extends Base
         parent::tearDown();
     }
 
+    private static function namedFields(int $count): array
+    {
+        return array_fill_keys(array_map(static fn (int $i) => 'field'.$i, range(1, $count)), 'replacement');
+    }
+
     public static function createRefusals(): array
     {
         return [
@@ -44,7 +49,13 @@ class ServerWriteTest extends Base
             'invalid field name' => ['payload_invalid', 'live', 'Chandler', ["bad\nname" => 'value']],
             'empty fields' => ['payload_invalid', 'live', 'Chandler', []],
             'oversized value' => ['payload_invalid', 'live', 'Chandler', ['password' => str_repeat('p', 8193)]],
-            'too many fields' => ['payload_invalid', 'live', 'Chandler', array_fill_keys(array_map(static fn (int $i) => 'field'.$i, range(1, 33)), 'value')],
+            'too many fields' => ['payload_invalid', 'live', 'Chandler', self::namedFields(33)],
+            'exactly 8192 bytes' => [null, 'live', 'Chandler', ['password' => str_repeat('p', 8192)]],
+            'exactly 32 fields' => [null, 'live', 'Chandler', self::namedFields(32)],
+            'title' => ['payload_invalid', 'live', 'Chandler', ['title' => 'value']],
+            'tags' => ['payload_invalid', 'live', 'Chandler', ['tags' => 'value']],
+            'expires_at' => ['payload_invalid', 'live', 'Chandler', ['expires_at' => 'value']],
+            'fields' => ['payload_invalid', 'live', 'Chandler', ['fields' => 'value']],
             'non-string value' => ['payload_invalid', 'live', 'Chandler', ['password' => null]],
             'invalid UTF-8' => ['payload_invalid', 'live', 'Chandler', ['password' => "\xff"]],
         ];
@@ -52,7 +63,7 @@ class ServerWriteTest extends Base
 
     /** @dataProvider createRefusals */
     #[DataProvider('createRefusals')]
-    public function testCreateRefusalLeavesNoEntry(string $reason, string $state, string $consumer, array $fields): void
+    public function testCreateLimitsAndRefusals(?string $reason, string $state, string $consumer, array $fields): void
     {
         $groupId = $this->store()->createGroup($this->alice, null, ['name' => 'creation target']);
         if ($state !== 'missing') {
@@ -70,6 +81,13 @@ class ServerWriteTest extends Base
         }
 
         $before = $this->entryCount();
+        if ($reason === null) {
+            $entryId = $this->serverSecrets()->create($consumer, $groupId, self::TITLE, $fields);
+            $this->assertSame($before + 1, $this->entryCount());
+            $field = array_key_first($fields);
+            $this->assertSame($fields[$field], $this->serverSecrets()->read($consumer, "vault://$entryId/$field")->reveal());
+            return;
+        }
         $this->assertRefused($reason, fn () => $this->serverSecrets()->create($consumer, $groupId, self::TITLE, $fields));
         $this->assertSame($before, $this->entryCount());
         $denied = $this->auditRows('server_create_denied');
