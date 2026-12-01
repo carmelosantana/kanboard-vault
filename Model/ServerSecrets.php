@@ -157,7 +157,7 @@ class ServerSecrets extends Base implements ServiceSecrets
         if ($group === null) {
             return $this->denyCreate($groupId, $cols, 'not_found');
         }
-        if ((int) $target['owner_id'] !== (int) $group['owner_id'] || $resolver->chainGone($db, 'group', $group)) {
+        if (! self::targetOwnerMatches($target, $group) || $resolver->chainGone($db, 'group', $group)) {
             return $this->denyCreate($groupId, $cols, 'orphaned');
         }
         $consumer = $cols['consumer'];
@@ -188,6 +188,11 @@ class ServerSecrets extends Base implements ServiceSecrets
         ]);
         ServerEvents::changed($this->container, $entryId, 1);
         return $entryId;
+    }
+
+    private static function targetOwnerMatches(array $target, ?array $group): bool
+    {
+        return $group !== null && (int) $target['owner_id'] === (int) $group['owner_id'];
     }
 
     private function denyCreate(int $groupId, array $cols, string $reason): string
@@ -242,9 +247,14 @@ class ServerSecrets extends Base implements ServiceSecrets
         if ($entry === null) {
             return 'not_found';
         }
-        $target = (new ServerTarget($this->container, $this->clock))->live((int) $entry['group_id']);
+        $groupId = (int) $entry['group_id'];
+        $target = (new ServerTarget($this->container, $this->clock))->live($groupId);
         if ($target === null) {
             return 'no_target';
+        }
+        $resolver = new RecipientResolver($this->container);
+        if (! self::targetOwnerMatches($target, $resolver->object('group', $groupId))) {
+            return 'orphaned';
         }
         $consumer = $cols['consumer'];
         if (! in_array($consumer, ServerGrant::decodeList($target['consumers']), true)) {
@@ -282,7 +292,7 @@ class ServerSecrets extends Base implements ServiceSecrets
         if (! $includesRef) {
             return 'payload_invalid';
         }
-        if ((new RecipientResolver($this->container))->chainGone($db, 'entry', $entry)) {
+        if ($resolver->chainGone($db, 'entry', $entry)) {
             return 'orphaned';
         }
 

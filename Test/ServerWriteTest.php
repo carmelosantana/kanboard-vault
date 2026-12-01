@@ -9,6 +9,7 @@ use Kanboard\Plugin\Vault\Model\Rekeyer;
 use Kanboard\Plugin\Vault\Model\ServerEvents;
 use Kanboard\Plugin\Vault\Model\ServerGrant;
 use Kanboard\Plugin\Vault\Model\ServerPrincipal;
+use Kanboard\Plugin\Vault\Model\ServerSecrets;
 use Kanboard\Plugin\Vault\Model\ServerTarget;
 use Kanboard\Plugin\Vault\Model\VaultDb;
 use Kanboard\Plugin\Vault\Model\VaultLock;
@@ -123,6 +124,24 @@ class ServerWriteTest extends Base
         $this->assertCreateOrphaned($groupId);
     }
 
+    public function testCreateRefusesGroupRemovedDuringReconciliation(): void
+    {
+        $groupId = $this->designateTarget();
+        $db = new VaultDb($this->container);
+        $api = new ServerSecrets($this->container, $this->freshProvider(), function () use ($db): int {
+            // Simulate the owner's Kanboard user being deleted after the target check and before the orphan sweep.
+            $db->execute('UPDATE vault_principals SET live_user_id = NULL WHERE user_id = ?', [$this->alice]);
+            return $this->now;
+        });
+
+        $this->assertRefused('not_found', fn () => $api->create('Chandler', $groupId, self::TITLE, self::FIELDS));
+        $this->assertNull($this->row('SELECT id FROM vault_groups WHERE id = ?', [$groupId]));
+        $this->assertSame(0, $this->entryCount());
+        $rows = $this->auditRows('server_create_denied');
+        $this->assertCount(1, $rows);
+        $this->assertSame('not_found', $rows[0]['reason']);
+    }
+
     public function testOrphanSweepRevokesTargetOnRetainedGroup(): void
     {
         $groupId = $this->designateTarget();
@@ -140,6 +159,7 @@ class ServerWriteTest extends Base
             $rows[0]['actor_kind'], $rows[0]['actor_user_id'], $rows[0]['object_type'], (int) $rows[0]['object_id'],
             ServerGrant::decodeList($rows[0]['consumers']),
         ]);
+        $this->assertRefused('no_target', fn () => $this->serverSecrets()->create('Chandler', $groupId, self::TITLE, self::FIELDS));
     }
 
     public function testCreateDoesNotSealToDisabledAgentWithInheritedGrant(): void
@@ -290,6 +310,20 @@ class ServerWriteTest extends Base
         $this->grants()->grantServer($this->alice, $entryId, ['Chandler'], ['password'], null, null, $this->aliceSk());
         $this->assertWriteRefused($entryId, 'not_found',
             fn () => $this->serverSecrets()->write('Chandler', "vault://$entryId/password", 1, ['password' => 'replacement'], 'job:2'));
+    }
+
+    public function testWriteRefusesTargetGrantedByPreviousOwner(): void
+    {
+        $groupId = $this->designateTarget();
+        $api = $this->serverSecrets();
+        $entryId = $api->create('Chandler', $groupId, self::TITLE, self::FIELDS);
+        (new VaultLock($this->container))->exclusive(function () use ($groupId): void {
+            $db = new VaultDb($this->container);
+            $db->execute('UPDATE vault_groups SET owner_id = ? WHERE id = ?', [$this->carol, $groupId]);
+        });
+
+        $this->assertWriteRefused($entryId, 'orphaned',
+            fn () => $api->write('Chandler', "vault://$entryId/password", 1, ['password' => 'replacement'], 'job:2'));
     }
 
     public function testWriteRefusesRevokedTargetThenRevokedEntryGrant(): void
