@@ -35,6 +35,17 @@ class DocsTest extends Base
         return $body;
     }
 
+    public function testChangelogNamesServerWriteMigrations(): void
+    {
+        $changelog = self::doc('CHANGELOG.md');
+        $this->assertSame(1, preg_match('/^## 1\.3\.0 - \d{4}-\d{2}-\d{2}$/m', $changelog, $match));
+        $release = self::section($changelog, $match[0]);
+
+        $this->assertMatchesRegularExpression('/Schema v6[^.]*`vault_server_targets`/', $release);
+        $this->assertMatchesRegularExpression('/Schema v7[^.]*`vault_entries\.server_created`/', $release);
+        $this->assertStringContainsString('Both migrations run automatically on upgrade.', $release);
+    }
+
     public function testReadmeDocumentsServerSharing(): void
     {
         $server = self::section(self::doc('README.md'), '## Server sharing');
