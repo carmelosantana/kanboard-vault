@@ -93,9 +93,11 @@ class Purger extends Base
             $rekeyer = new Rekeyer($this->container, static fn (): int => $now);
             $resolver = new RecipientResolver($this->container);
             $store = new ObjectStore($this->container);
+            $targets = new ServerTarget($this->container, static fn (): int => $now);
             $swept = 0;
             foreach ($rows as $r) {
                 $principalId = (int) $r['user_id'];
+                $targets->revokeOwnedBy($db, $principalId);
                 if ($r['state'] === 'orphaned') {
                     if ($db->fetchOne('SELECT id FROM vault_entries WHERE owner_id = ? LIMIT 1', [$principalId]) === null) {
                         $store->deleteOwnedBy($db, $principalId);

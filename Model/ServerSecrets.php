@@ -134,13 +134,7 @@ class ServerSecrets extends Base implements ServiceSecrets
             }
             return $result;
         } finally {
-            // Copy values out of the caller's map before wiping, since it can contain references.
-            foreach ($fields as $value) {
-                if (is_string($value)) {
-                    sodium_memzero($value);
-                }
-            }
-            unset($fields, $name, $value);
+            unset($fields, $name);
             self::wipe($payload);
             self::wipe($names);
             sodium_memzero($title);
@@ -157,6 +151,15 @@ class ServerSecrets extends Base implements ServiceSecrets
         if ($target === null) {
             return $this->denyCreate($groupId, $cols, 'no_target');
         }
+        $db = new VaultDb($this->container);
+        $resolver = new RecipientResolver($this->container);
+        $group = $resolver->object('group', $groupId);
+        if ($group === null) {
+            return $this->denyCreate($groupId, $cols, 'not_found');
+        }
+        if ((int) $target['owner_id'] !== (int) $group['owner_id'] || $resolver->chainGone($db, 'group', $group)) {
+            return $this->denyCreate($groupId, $cols, 'orphaned');
+        }
         $consumer = $cols['consumer'];
         if (! in_array($consumer, ServerGrant::decodeList($target['consumers']), true)) {
             return $this->denyCreate($groupId, $cols, 'consumer_not_allowed');
@@ -170,7 +173,16 @@ class ServerSecrets extends Base implements ServiceSecrets
             return $this->denyCreate($groupId, $cols, 'server_key_unavailable');
         }
 
-        $entryId = (new ObjectStore($this->container, $this->clock))->createEntryForServer($groupId, $payload, [$consumer], $stored);
+        $store = new ObjectStore($this->container, $this->clock);
+        $store->reconcileBeforeWrite('group', $groupId);
+        try {
+            $entryId = $store->createEntryForServer($groupId, $payload, [$consumer], $stored);
+        } catch (VaultException $e) {
+            if ($e->errorCode() !== 'not_found') {
+                throw $e;
+            }
+            return $this->denyCreate($groupId, $cols, 'not_found');
+        }
         AuditModel::of($this->container, $this->clock)->record('server_create', $cols + [
             'object_type' => 'entry', 'object_id' => $entryId, 'entry_version' => 1, 'fields' => ServerGrant::encodeList($stored),
         ]);
@@ -215,12 +227,6 @@ class ServerSecrets extends Base implements ServiceSecrets
             }
             return $result;
         } finally {
-            // A caller may supply references in the field map. Wipe only local copies.
-            foreach ($fields as $value) {
-                if (is_string($value)) {
-                    sodium_memzero($value);
-                }
-            }
             sodium_memzero($ref);
         }
     }

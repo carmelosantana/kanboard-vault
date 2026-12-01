@@ -62,6 +62,7 @@ class ServerTargetTest extends Base
             'invalid name' => [['invalid name']],
             'sparse list' => [[0 => 'Chandler', 2 => 'Deploy']],
             'non-string name' => [[42]],
+            'Vault itself' => [['Chandler', 'Vault']],
             'too many' => [array_map(static fn (int $i): string => 'Plugin'.$i, range(0, ServerGrant::MAX_CONSUMERS))],
         ];
     }
@@ -109,6 +110,22 @@ class ServerTargetTest extends Base
 
         $targets->designate($this->alice, $this->groupId, ['Deploy'], $sk);
         $this->assertNotSame($original['id'], $targets->live($this->groupId)['id']);
+    }
+
+    public function testAgentOwnedSubgroupCannotBeDesignated(): void
+    {
+        $targets = new ServerTarget($this->container, $this->clock());
+        $this->enableServer();
+        $this->asDave($this->enrolDave());
+        $auth = $this->agentVault()->authenticate();
+        try {
+            $group = $this->store()->createGroup($this->dave, $this->agentGroup($this->dave), ['name' => 'Agent subgroup']);
+            $this->assertFalse($targets->eligible($group));
+            $this->assertVaultError('not_found', fn () => $targets->designate($this->dave, $group, ['Chandler'], $auth['sk']));
+            $this->assertNull($targets->live($group));
+        } finally {
+            sodium_memzero($auth['sk']);
+        }
     }
 
     private function assertTargetAudit(string $action): void

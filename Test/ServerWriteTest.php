@@ -4,6 +4,7 @@ require_once __DIR__.'/Support/ServerFixture.php';
 require_once __DIR__.'/Support/VaultFailingAudit.php';
 
 use Kanboard\Event\GenericEvent;
+use Kanboard\Plugin\Vault\Model\Purger;
 use Kanboard\Plugin\Vault\Model\Rekeyer;
 use Kanboard\Plugin\Vault\Model\ServerEvents;
 use Kanboard\Plugin\Vault\Model\ServerGrant;
@@ -99,21 +100,73 @@ class ServerWriteTest extends Base
         $this->assertStringNotContainsString(self::TITLE, json_encode($denied));
     }
 
+    public function testCreateRefusesTargetGrantedByPreviousOwner(): void
+    {
+        $groupId = $this->designateTarget();
+        (new VaultLock($this->container))->exclusive(function () use ($groupId): void {
+            $db = new VaultDb($this->container);
+            $db->execute('UPDATE vault_groups SET owner_id = ? WHERE id = ?', [$this->carol, $groupId]);
+        });
+        $this->assertCreateOrphaned($groupId);
+
+        $targets = new ServerTarget($this->container, $this->clock());
+        $targets->designate($this->carol, $groupId, ['Chandler'], $this->carolSk());
+        $entryId = $this->serverSecrets()->create('Chandler', $groupId, self::TITLE, self::FIELDS);
+        $this->assertSame($this->carol, (int) $this->row('SELECT owner_id FROM vault_entries WHERE id = ?', [$entryId])['owner_id']);
+    }
+
+    public function testCreateRefusesTargetWithDeletedOwner(): void
+    {
+        $groupId = $this->designateTarget();
+        $this->assertTrue($this->container['userModel']->remove($this->alice));
+
+        $this->assertCreateOrphaned($groupId);
+    }
+
+    public function testOrphanSweepRevokesTargetOnRetainedGroup(): void
+    {
+        $groupId = $this->designateTarget();
+        $this->serverSecrets()->create('Chandler', $groupId, self::TITLE, self::FIELDS);
+        $this->assertTrue($this->container['userModel']->remove($this->alice));
+        $purger = new Purger($this->container);
+        $this->assertSame(1, $purger->sweepOrphans($this->now));
+        $this->assertSame(0, $purger->sweepOrphans($this->now + 1));
+
+        $row = $this->row('SELECT revoked_at FROM vault_server_targets WHERE group_id = ?', [$groupId]);
+        $this->assertSame($this->now, (int) $row['revoked_at']);
+        $rows = $this->auditRows('server_target_revoke');
+        $this->assertCount(1, $rows);
+        $this->assertSame(['system', null, 'group', $groupId, ['Chandler', 'OtherPlugin']], [
+            $rows[0]['actor_kind'], $rows[0]['actor_user_id'], $rows[0]['object_type'], (int) $rows[0]['object_id'],
+            ServerGrant::decodeList($rows[0]['consumers']),
+        ]);
+    }
+
+    public function testCreateDoesNotSealToDisabledAgentWithInheritedGrant(): void
+    {
+        $this->enrolDave();
+        $rootId = $this->store()->createGroup($this->alice, null, ['name' => 'shared parent']);
+        $groupId = $this->designateTarget($rootId);
+        $this->grants()->grant($this->alice, 'group', $rootId, $this->dave, 'read', null, $this->aliceSk());
+        $keys = "SELECT object_id FROM vault_keys WHERE object_type = 'entry' AND object_id = ? AND principal_id = ?";
+        $api = $this->serverSecrets();
+        $firstId = $api->create('Chandler', $groupId, self::TITLE, self::FIELDS);
+        $this->assertNotNull($this->row($keys, [$firstId, $this->dave]));
+        $this->assertTrue($this->container['userModel']->disable($this->dave));
+
+        $entryId = $api->create('Chandler', $groupId, self::TITLE, self::FIELDS);
+        $this->assertNull($this->row($keys, [$entryId, $this->dave]));
+    }
+
     public function testCreateSealsToCurrentGroupOwnerAndRecipientsAndGrantsOnlyWrittenFields(): void
     {
         $groupId = $this->designateTarget();
         $this->grants()->grant($this->alice, 'group', $groupId, $this->carol, 'read', null, $this->aliceSk());
-        (new VaultLock($this->container))->exclusive(function () use ($groupId): void {
-            $db = new VaultDb($this->container);
-            $db->execute('UPDATE vault_groups SET owner_id = ? WHERE id = ?', [$this->carol, $groupId]);
-            $db->execute("UPDATE vault_grants SET grantee_id = ? WHERE subject_type = 'group' AND subject_id = ?", [$this->alice, $groupId]);
-        });
-        $this->assertSame($this->alice, (int) $this->row('SELECT owner_id FROM vault_server_targets WHERE group_id = ?', [$groupId])['owner_id']);
         $api = $this->serverSecrets();
         $entryId = $api->create('Chandler', $groupId, self::TITLE, self::FIELDS, 'job:1');
 
         $row = $this->row('SELECT owner_id, created_by, server_created FROM vault_entries WHERE id = ?', [$entryId]);
-        $this->assertSame($this->carol, (int) $row['owner_id']);
+        $this->assertSame($this->alice, (int) $row['owner_id']);
         $this->assertNull($row['created_by']);
         $this->assertSame(1, (int) $row['server_created']);
         foreach (self::FIELDS as $field => $value) {
@@ -356,10 +409,10 @@ class ServerWriteTest extends Base
             [$row['reason'], $row['consumer'], $row['actor_kind'], $row['object_type'], (int) $row['object_id'], $row['job_ref']]);
     }
 
-    private function designateTarget(): int
+    private function designateTarget(?int $parentId = null): int
     {
         $this->enableServer();
-        $groupId = $this->store()->createGroup($this->alice, null, ['name' => 'creation target']);
+        $groupId = $this->store()->createGroup($this->alice, $parentId, ['name' => 'creation target']);
         (new ServerTarget($this->container, $this->clock()))->designate($this->alice, $groupId, ['Chandler', 'OtherPlugin'], $this->aliceSk());
         return $groupId;
     }
@@ -367,6 +420,18 @@ class ServerWriteTest extends Base
     private function entryCount(): int
     {
         return (int) $this->row('SELECT COUNT(*) AS n FROM vault_entries')['n'];
+    }
+
+    private function assertCreateOrphaned(int $groupId): void
+    {
+        $before = $this->entryCount();
+        $this->assertRefused('orphaned', fn () => $this->serverSecrets()->create('Chandler', $groupId, self::TITLE, self::FIELDS));
+        $this->assertSame($before, $this->entryCount());
+        $rows = $this->auditRows('server_create_denied');
+        $this->assertCount(1, $rows);
+        $this->assertSame(['orphaned', 'Chandler', 'group', $groupId], [
+            $rows[0]['reason'], $rows[0]['consumer'], $rows[0]['object_type'], (int) $rows[0]['object_id'],
+        ]);
     }
 
     private function assertRefused(string $reason, callable $call): void

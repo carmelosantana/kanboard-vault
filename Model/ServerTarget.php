@@ -23,11 +23,15 @@ class ServerTarget extends Base
                 if (! ServerPrincipal::of($this->container)->isOn()) {
                     throw new VaultException('server_off');
                 }
-                if (! array_is_list($consumers)) {
+                if (! array_is_list($consumers) || in_array('Vault', $consumers, true)) {
                     throw new VaultException('payload_invalid');
                 }
                 $allowed = ServerGrant::encodeList(ServerGrant::consumers($consumers));
                 $record = $this->live($groupId);
+                if ($record !== null && (int) $record['owner_id'] !== $ownerId) {
+                    $this->revokeRecord($db, $record, ['actor_user_id' => $ownerId]);
+                    $record = null;
+                }
                 if ($record === null) {
                     $db->insert('vault_server_targets', [
                         'group_id' => $groupId,
@@ -59,15 +63,31 @@ class ServerTarget extends Base
                 if ($record === null) {
                     throw new VaultException('not_found');
                 }
-                $db->execute('UPDATE vault_server_targets SET revoked_at = ? WHERE id = ?', [($this->clock)(), (int) $record['id']]);
-                AuditModel::of($this->container, $this->clock)->record('server_target_revoke', [
-                    'actor_user_id' => $ownerId, 'object_type' => 'group', 'object_id' => $groupId,
-                    'consumers' => $record['consumers'],
-                ]);
+                $this->revokeRecord($db, $record, ['actor_user_id' => $ownerId]);
             });
         } finally {
             sodium_memzero($ownerSk);
         }
+    }
+
+    // Called by the orphan sweep inside its exclusive transaction.
+    public function revokeOwnedBy(VaultDb $db, int $ownerId): void
+    {
+        $records = $db->fetchAll(
+            'SELECT id, group_id, consumers FROM vault_server_targets WHERE owner_id = ? AND revoked_at IS NULL ORDER BY id',
+            [$ownerId]
+        );
+        foreach ($records as $record) {
+            $this->revokeRecord($db, $record, ['actor_kind' => 'system']);
+        }
+    }
+
+    private function revokeRecord(VaultDb $db, array $record, array $actor): void
+    {
+        $db->execute('UPDATE vault_server_targets SET revoked_at = ? WHERE id = ?', [($this->clock)(), (int) $record['id']]);
+        AuditModel::of($this->container, $this->clock)->record('server_target_revoke', $actor + [
+            'object_type' => 'group', 'object_id' => (int) $record['group_id'], 'consumers' => $record['consumers'],
+        ]);
     }
 
     public function live(int $groupId): ?array
@@ -81,8 +101,11 @@ class ServerTarget extends Base
 
     public function eligible(int $groupId): bool
     {
-        $group = (new VaultDb($this->container))->fetchOne('SELECT kind FROM vault_groups WHERE id = ?', [$groupId]);
-        return $group !== null && $group['kind'] !== AgentVault::KIND;
+        return (new VaultDb($this->container))->fetchOne(
+            "SELECT g.id FROM vault_groups g JOIN vault_principals p ON p.user_id = g.owner_id
+             WHERE g.id = ? AND g.kind <> ? AND p.kind = 'human'",
+            [$groupId, AgentVault::KIND]
+        ) !== null;
     }
 
     private function requirePermission(VaultDb $db, int $ownerId, int $groupId, #[\SensitiveParameter] string $ownerSk): void

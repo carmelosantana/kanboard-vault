@@ -296,14 +296,14 @@ It carries no title, value, path or previous exception.
 
 | Reason | When |
 |---|---|
-| `not_found` | The ref doesn't parse (P1 has no `@<version>`), the entry doesn't exist, it has no such field, or it doesn't decrypt. Writes to human-created entries also return this reason. |
+| `not_found` | The ref doesn't parse (P1 has no `@<version>`), the entry doesn't exist, it has no such field, or it doesn't decrypt. This also covers a missing target group during creation and writes to human-created entries. |
 | `server_off` | Server sharing is off. |
 | `revoked` | The entry has no live Server share. For reads, its last Server share action must also have been a revoke. |
 | `not_shared` | The entry has no Server share (never shared), or Server's key row is missing or stale. |
 | `consumer_not_allowed` | The consumer isn't listed on the required Server share or Server target. |
 | `field_not_allowed` | The field isn't in the share's fields. |
 | `server_key_unavailable` | The key file is missing, unsafe or not the right one (also when a custom field's name key won't open). |
-| `orphaned` | The entry's owner, or the owner of a group above it, was deleted. See [Orphans](#orphans-quarantine-claim-destroy). |
+| `orphaned` | The entry or target group has a deleted owner in its ownership chain, or the live target was granted by a previous owner. See [Orphans](#orphans-quarantine-claim-destroy). |
 | `rate_limited` | The bucket `srvread:<consumer>:<entry_id>` is empty. |
 | `no_target` | The group has no live Server target for creation or replacement. |
 | `conflict` | The entry version changed or the entry has a pending re-key. |

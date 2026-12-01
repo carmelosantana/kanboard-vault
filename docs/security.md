@@ -72,7 +72,7 @@ The key file is stricter than Matinee's `KeyStore`, which follows path component
 
 ### Server writes
 
-With Server sharing enabled, an unlocked owner can designate their group as a Server target and list the consumers
+With Server sharing enabled, an unlocked human owner can designate their group as a Server target and list the consumers
 that may write there. An allowed consumer can create an entry while Vault is locked. The group owner owns the entry,
 and Vault seals it to the group's recipients and to Server. Vault gives the creating consumer a Server read grant
 for the fields it supplied. Server never gains write access to human-created entries, even when they are shared with
@@ -82,18 +82,22 @@ To replace fields, the consumer must be on both the group's live target and the 
 replacement field, including the field named in the ref, must already exist and be covered by the grant. The caller
 must supply the current entry version. A stale version or pending re-key returns `conflict`. A pending re-key blocks
 replacement until the owner's next unlock processes it. Revoking a target stops new entries and replacements in the
-group. Existing Server read grants stay active until revoked one by one.
+group. Existing Server read grants stay active until revoked one by one. A refused `write()` can still commit
+idempotent housekeeping, such as sweeping expired grants or purging orphaned objects.
 
-Create can refuse with `payload_invalid`, `server_off`, `no_target`, `consumer_not_allowed` or
-`server_key_unavailable`. Write can also refuse with `not_found`, `revoked`, `field_not_allowed`, `orphaned`,
+Create can refuse with `payload_invalid`, `server_off`, `no_target`, `not_found`, `orphaned`,
+`consumer_not_allowed` or `server_key_unavailable`. Write can also refuse with `revoked`, `field_not_allowed`,
 `conflict` or `not_shared`. See the [consumer refusal table](../README.md#refusals) for the conditions.
 
-The audit log records changes to a group's Server target with the owner ID, group ID, consumer names and a correlation ID.
+`create()` and `write()` have no rate limit in Vault 1.3.0. The calling plugin declares its own consumer identity.
+The target allowlist and the read-grant allowlist constrain only plugins that report their own identity honestly.
+
+The audit log records changes to a group's Server target with the actor, group ID, consumer names and a correlation ID.
 
 | Audit action | When recorded |
 |---|---|
 | `server_target_grant` | The owner designates a target or changes its consumer list. |
-| `server_target_revoke` | The owner revokes the target. |
+| `server_target_revoke` | The owner revokes the target, the current owner replaces a previous owner's target, or Vault revokes it during an orphan sweep. |
 | `server_create` | A permitted consumer creates an entry. The row records the consumer, entry ID, version, supplied field identifiers and optional job reference. Custom field identifiers are MACs. |
 | `server_create_denied` | A create request is refused. The row records the group ID, consumer, optional job reference and refusal reason when available. |
 | `server_write` | A permitted consumer replaces fields on a Server-created entry. The row records the entry ID, new version, consumer, updated field identifiers and optional job reference. Custom field identifiers are MACs. |
