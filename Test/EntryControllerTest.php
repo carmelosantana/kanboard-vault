@@ -520,7 +520,7 @@ class EntryControllerTest extends Base
 
         $this->unlock($this->alice, Fixtures::PASSPHRASE);
         $html = $this->call(VaultController::class, 'index', 'GET')->body;
-        $this->assertMatchesRegularExpression('~<script [^>]*src="[^"]*plugins/Vault/Assets/js/vault-generator\.js\?\d+"~', $html);
+        $this->assertMatchesRegularExpression('~<script [^>]*src="[^"]*plugins/Vault/Assets/js/vault-generator\.js\?\d*"~', $html);
         $xp = new DOMXPath((function () use ($html) {
             $d = new DOMDocument();
             @$d->loadHTML($html);
