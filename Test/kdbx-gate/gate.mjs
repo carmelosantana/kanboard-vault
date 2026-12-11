@@ -77,16 +77,28 @@ try {
   const uid = userId();
   check(uid > 0, 'gate user created by PDO in the throwaway container');
 
-  chrome = spawn(CHROME, [
-    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-    '--no-first-run', '--no-default-browser-check', '--disable-gpu',
-    '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-default-apps',
-    '--disable-extensions', '--disable-domain-reliability', '--disable-client-side-phishing-detection', '--no-pings',
-    '--metrics-recording-only', '--disable-features=OptimizationHints,MediaRouter,Translate,AutofillServerCommunication',
-    'about:blank',
-  ], { stdio: 'ignore' });
+  // Chrome on a busy runner can take more than ten seconds to open its debugging port, or exit before it does.
+  // Each start gets thirty seconds, there are three starts, and Chrome's own output is printed if none works.
   const portFile = join(profile, 'DevToolsActivePort');
-  for (let i = 0; i < 100 && !existsSync(portFile); i++) await sleep(100);
+  let chromeLog = '';
+  for (let attempt = 1; attempt <= 3 && !existsSync(portFile); attempt++) {
+    chrome?.kill('SIGKILL');
+    chromeLog = '';
+    let exited = false;
+    chrome = spawn(CHROME, [
+      '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+      '--no-first-run', '--no-default-browser-check', '--disable-gpu',
+      '--disable-background-networking', '--disable-component-update', '--disable-sync', '--disable-default-apps',
+      '--disable-extensions', '--disable-domain-reliability', '--disable-client-side-phishing-detection', '--no-pings',
+      '--metrics-recording-only', '--disable-features=OptimizationHints,MediaRouter,Translate,AutofillServerCommunication',
+      'about:blank',
+    ], { stdio: ['ignore', 'ignore', 'pipe'] });
+    chrome.stderr.on('data', (chunk) => { chromeLog = (chromeLog + chunk).slice(-2000); });
+    chrome.once('exit', () => { exited = true; });
+    for (let i = 0; i < 300 && !existsSync(portFile) && !exited; i++) await sleep(100);
+    if (!existsSync(portFile)) console.log(`chrome start ${attempt} of 3 opened no debugging port${exited ? ' (it exited)' : ''}`);
+  }
+  if (!existsSync(portFile)) throw new Error(`Chrome opened no debugging port in three starts. Its last output:\n${chromeLog}`);
   const [port, wsPath] = readFileSync(portFile, 'utf8').trim().split('\n');
   ws = new WebSocket(`ws://127.0.0.1:${port}${wsPath}`);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
