@@ -62,7 +62,7 @@
 }
 
 .vault-detail {
-    border-top: 1px solid var(--border, #ddd);
+    border-top: 1px solid var(--row-line, var(--border, #ddd));
 }
 
 .vault-tree {
@@ -71,8 +71,8 @@
 
 .vault-tree-head {
     margin: .75rem .25rem .25rem;
-    font-size: .8rem;
-    text-transform: uppercase;
+    font-size: .75rem;
+    font-weight: 500;
     color: var(--muted-foreground, #777);
 }
 
@@ -97,7 +97,8 @@
 .vault-node.is-active,
 .vault-row:hover,
 .vault-row.is-active {
-    background: var(--accent, #f0f4f8);
+    background: var(--secondary, #f0f4f8);
+    color: var(--foreground, inherit);
 }
 
 .vault-list-head,
@@ -107,6 +108,13 @@
     justify-content: space-between;
     gap: .5rem;
     padding: .5rem .75rem;
+}
+
+/* The group's name takes the free space, so its actions sit together at the end. */
+.vault-list-title {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
 }
 
 .vault-table {
@@ -140,7 +148,7 @@
 }
 
 .vault-fields dt {
-    font-weight: 600;
+    color: var(--muted-foreground, inherit);
 }
 
 .vault-fields dd {
@@ -262,7 +270,7 @@
     align-items: center;
     gap: .5rem;
     padding: .25rem 0;
-    border-bottom: 1px solid var(--border, #ddd);
+    border-bottom: 1px solid var(--row-line, var(--border, #ddd));
 }
 
 .vault-share-who {
@@ -282,7 +290,25 @@
     .vault-tree {
         grid-row: auto;
         border-right: 0;
-        border-bottom: 1px solid var(--border, #ddd);
+        border-bottom: 1px solid var(--row-line, var(--border, #ddd));
+    }
+
+    .vault-header {
+        flex-direction: column;
+        align-items: stretch;
+        gap: .5rem;
+    }
+
+    /* A name gets its own line, so its actions never cover it. */
+    .vault-list-head,
+    .vault-detail-head {
+        flex-wrap: wrap;
+        justify-content: flex-start;
+    }
+
+    .vault-list-title,
+    .vault-detail-head > h3 {
+        flex: 1 1 100%;
     }
 }
 
@@ -351,4 +377,11 @@
 
 .vault-reveal-error {
     color: #b42318;
+}
+
+/* Core's and Harbor's .btn display rules (and .vault-node here) outrank the browser's [hidden] rule, so
+   controls the scripts hide would still show. */
+:is([class^="vault-"], [class*=" vault-"])[hidden],
+:is([class^="vault-"], [class*=" vault-"]) [hidden] {
+    display: none !important;
 }

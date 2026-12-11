@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.1 - 2026-12-11
+
+- Nine controls marked hidden (Rename, Share, Delete group, More, Edit and others) were visible with Harbor.
+- Opening an entry with no group selected says to choose or create a group.
+- Neutral hover, lighter dividers, grouped actions and phone layouts for the header and action rows.
+
 ## 1.3.0 - 2026-11-30
 
 - Group owners can designate a Server target and choose which consumer plugins may create entries in it.

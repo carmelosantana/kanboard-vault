@@ -580,7 +580,8 @@
 
   function openEditor(entry) {
     if (!entry && !(ui.current && ui.current.group && canEdit(ui.current.group.permission))) {
-      toast(msg('not_found'));
+      // No group is open (a new vault has none yet), or this one is read-only for the person.
+      toast(msg(ui.current && ui.current.group ? 'not_found' : 'select_group'));
       return Promise.resolve();
     }
     closeEditor();
