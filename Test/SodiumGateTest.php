@@ -69,4 +69,20 @@ class SodiumGateTest extends Base
         $this->assertStringContainsString('sodium', $src);
         $this->assertStringNotContainsString('<script', $src);
     }
+
+    // The notice names the sodium package for the PHP it runs on: v1.2.58 ships PHP 8.5, so a fixed php84-sodium is wrong.
+    public function testNoticeNamesThePackageForTheRunningPhp(): void
+    {
+        $src = file_get_contents(__DIR__.'/../Template/layout/sodium_notice.php');
+        $this->assertDoesNotMatchRegularExpression('/php8\d-sodium/', $src);
+        $this->assertStringContainsString('PHP_MAJOR_VERSION', $src);
+        $this->assertStringContainsString('PHP_MINOR_VERSION', $src);
+    }
+
+    public function testReadmeDockerExampleTakesThePhpVersionFromTheImage(): void
+    {
+        $readme = file_get_contents(__DIR__.'/../README.md');
+        $this->assertStringNotContainsString('php84', $readme);
+        $this->assertStringContainsString('PHP_MAJOR_VERSION', $readme);
+    }
 }

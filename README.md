@@ -29,9 +29,9 @@ in memory while it serves an unlocked user, so Vault does not defend against a c
 The official `kanboard/kanboard` image doesn't ship sodium. Build a small image on top of it:
 
 ```dockerfile
-FROM kanboard/kanboard:v1.2.47
-# Keep every php84 package on one version, so the core and php84-sodium match.
-RUN apk upgrade --no-cache php84 'php84-*' && apk add --no-cache php84-sodium
+FROM kanboard/kanboard:v1.2.58
+# Take the package prefix from the image's own PHP (v1.2.58 ships 8.5), so the core and sodium match.
+RUN p="php$(php -r 'echo PHP_MAJOR_VERSION, PHP_MINOR_VERSION;')" && apk add --no-cache "$p-sodium" && php -m | grep -qx sodium
 ```
 
 Check it with `docker exec <container> php -m | grep sodium`. On other installs, install your distribution's PHP

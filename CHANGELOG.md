@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Replaying an upgrade preserves principal links and skips completed table rebuilds and constraint changes.
+- The "sodium is missing" notice names the package for the PHP Kanboard runs on (php85-sodium on v1.2.58), not php84-sodium. The README's Docker example takes the PHP version from the image.
 
 ## 1.3.1 - 2026-12-11
 
