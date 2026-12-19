@@ -216,6 +216,11 @@ function version_1($pdo)
 // (final review I1: dropping an assumed name with IF EXISTS left a renamed FK cascading off users).
 function version_2($pdo)
 {
+    // Kanboard commits these changes together. Never replay a rebuild against a later schema.
+    if (has_column($pdo, 'vault_principals', 'live_user_id')) {
+        return;
+    }
+
     $pdo->exec('ALTER TABLE vault_meta ADD COLUMN org_pk TEXT, ADD COLUMN last_purge_at BIGINT');
 
     drop_user_fk($pdo, 'vault_principals', 'user_id');
@@ -236,6 +241,10 @@ function version_2($pdo)
 // column CHECK carries Postgres's default name; no IF EXISTS, so a missing constraint fails the migration loudly.
 function version_3($pdo)
 {
+    if (has_column($pdo, 'vault_rotations', 'sweep_id')) {
+        return;
+    }
+
     $pdo->exec('ALTER TABLE vault_audit DROP CONSTRAINT vault_audit_actor_kind_check');
     $pdo->exec("ALTER TABLE vault_audit ADD CONSTRAINT vault_audit_actor_kind_check CHECK (actor_kind IN ('human', 'agent', 'public', 'cli', 'system'))");
 
@@ -246,6 +255,10 @@ function version_3($pdo)
 // must store exactly it; vault_shares carries crypto_v = 1 like every encrypted row (its AD binds the same 1).
 function version_4($pdo)
 {
+    if (has_column($pdo, 'vault_shares', 'crypto_v')) {
+        return;
+    }
+
     $pdo->exec('ALTER TABLE vault_share_reservations ADD COLUMN share_expires_at BIGINT NOT NULL DEFAULT 0');
     $pdo->exec('ALTER TABLE vault_shares ADD COLUMN crypto_v INTEGER NOT NULL DEFAULT 1');
 }
@@ -255,6 +268,10 @@ function version_4($pdo)
 // the catalogue (drop_user_fk) and re-pointed to vault_principals, still cascading.
 function version_5($pdo)
 {
+    if (has_column($pdo, 'vault_audit', 'key_epoch')) {
+        return;
+    }
+
     $pdo->exec('ALTER TABLE vault_meta ADD COLUMN server_provider VARCHAR(16), ADD COLUMN server_wrap_id INTEGER NOT NULL DEFAULT 0,
         ADD COLUMN server_wrap_nonce TEXT, ADD COLUMN server_wrapped_sk TEXT, ADD COLUMN server_field_mac_sealed TEXT');
     $pdo->exec("ALTER TABLE vault_meta ADD CONSTRAINT vault_meta_server_provider_check CHECK (server_provider IN ('file', 'migrating', 'joist'))");
@@ -302,6 +319,10 @@ function version_6($pdo)
 
 function version_7($pdo)
 {
+    if (has_column($pdo, 'vault_entries', 'server_created')) {
+        return;
+    }
+
     $pdo->exec('ALTER TABLE vault_entries ADD COLUMN server_created SMALLINT NOT NULL DEFAULT 0');
 }
 
@@ -332,4 +353,12 @@ function assert_no_user_fk($pdo, string $table, string $column): void
     if (user_fks($pdo, $table, $column) !== []) {
         throw new \PDOException('Vault schema: '.$table.'.'.$column.' still has a foreign key to users');
     }
+}
+
+function has_column($pdo, string $table, string $column): bool
+{
+    $st = $pdo->prepare('SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?');
+    $st->execute([$table, $column]);
+
+    return $st->fetchColumn() !== false;
 }

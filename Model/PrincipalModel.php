@@ -57,11 +57,12 @@ class PrincipalModel extends Base
         return $rotation->rotateWithPassphrase($userId, $sk, $currentPassphrase, $newPassphrase, $ip);
     }
 
-    /** @return array{user_id:int,kind:string,public_key:string,key_gen:int,state:string,created_at:int}|null */
+    // live: whether the principal still belongs to a Kanboard user. A deleted owner's can hold a reused user id.
+    /** @return array{user_id:int,kind:string,public_key:string,key_gen:int,state:string,created_at:int,live:bool}|null */
     public function get(int $userId): ?array
     {
         $row = (new VaultDb($this->container))->fetchOne(
-            'SELECT user_id, kind, public_key, key_gen, state, created_at FROM vault_principals WHERE user_id = ?',
+            'SELECT user_id, kind, public_key, key_gen, state, created_at, live_user_id FROM vault_principals WHERE user_id = ?',
             [$userId]
         );
         if ($row === null) {
@@ -74,6 +75,7 @@ class PrincipalModel extends Base
             'key_gen' => (int) $row['key_gen'],
             'state' => (string) $row['state'],
             'created_at' => (int) $row['created_at'],
+            'live' => $row['live_user_id'] !== null,
         ];
     }
 

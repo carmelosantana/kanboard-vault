@@ -29,9 +29,9 @@ in memory while it serves an unlocked user, so Vault does not defend against a c
 The official `kanboard/kanboard` image doesn't ship sodium. Build a small image on top of it:
 
 ```dockerfile
-FROM kanboard/kanboard:v1.2.47
-# Keep every php84 package on one version, so the core and php84-sodium match.
-RUN apk upgrade --no-cache php84 'php84-*' && apk add --no-cache php84-sodium
+FROM kanboard/kanboard:v1.2.58
+# Take the package prefix from the image's own PHP (v1.2.58 ships 8.5), so the core and sodium match.
+RUN p="php$(php -r 'echo PHP_MAJOR_VERSION, PHP_MINOR_VERSION;')" && apk add --no-cache "$p-sodium" && php -m | grep -qx sodium
 ```
 
 Check it with `docker exec <container> php -m | grep sodium`. On other installs, install your distribution's PHP
@@ -175,6 +175,23 @@ refusal is logged in the owner's activity).
 Refusals come back as `{ok: false, reason}`: `not_agent`, `bad_vault_key`, `rate_limited`, `not_found`, `conflict`,
 `agents_unavailable`, `payload_invalid`, `payload_too_large`, or `error` for an unexpected failure (logged by class
 only).
+
+## MCP tools
+
+With **McpServer** 0.7.0 or later, an MCP client gets two read-only tools. Read-only tokens may call both. Vault works the
+same without McpServer.
+
+| Tool | Actions | Who |
+|---|---|---|
+| `vault_access` | `status`: no vault, a person's vault or an agent's vault. `agents`: your own agents, their vault access and hourly read cap. | Any signed-in user, for themselves |
+| `vault_health` (on `/mcp/admin`) | `checks`, `policy`, `at_risk`, `orphans`, `integrity`: what Settings → Vault shows, with entries by id. | App administrators |
+
+No MCP tool reveals, stores or lists a secret, an entry title, a username, a URL, a key or a file path, whatever the token
+or the approval. An agent that needs a secret uses the JSON-RPC API above with its own vault key, or a plugin reads an entry
+shared with Server. A person adds new secrets in Vault. [docs/security.md](docs/security.md#mcp) has the reasons.
+
+The HTTPS and proxy checks describe the MCP request itself, so they can differ from what Settings → Vault shows in a
+browser. Lists return at most 50 rows; pass `next_offset` as `offset` for the next page.
 
 ## Server sharing
 
@@ -452,6 +469,9 @@ node --test Vault/Test/js                           # the browser code, zero dep
 
 `run-realdb-tests.sh` starts the database in a throwaway container on an internal Docker network (no route out),
 mounts only what the suite needs, and removes everything afterwards.
+
+`Test/e2e/mcp.sh` calls both MCP tools over HTTP on a throwaway container and searches every reply, the database and
+the debug log for the secrets it planted. Its header lists what it needs.
 
 ### The KeePassXC gate (CI)
 
