@@ -1,0 +1,42 @@
+{
+    "plugin": "Vault",
+    "version": "2.0.0",
+    "tools": [
+        {
+            "name": "vault_access",
+            "title": "Vault access",
+            "description": "Show your own Vault status (no vault, a person's vault or an agent's vault), or list your own agents with their Vault access and hourly read cap. Use it to see whether a vault or agent access still has to be set up. It never returns entry titles, usernames, keys or secrets, and no MCP tool does. A person sets up a vault and turns on agent access in Vault > Agents.",
+            "profiles": ["full", "admin"],
+            "annotations": {"readOnlyHint": true},
+            "readTokens": true,
+            "argumentSchemas": {
+                "limit": {"type": "integer", "minimum": 1, "description": "Rows to return. Default and most: 50."},
+                "offset": {"type": "integer", "minimum": 0, "description": "Rows to skip. Use next_offset from the last page."}
+            },
+            "actions": [
+                {"name": "status", "handler": "vaultStatus", "params": {"required": [], "optional": []}, "errors": []},
+                {"name": "agents", "handler": "vaultAgents", "params": {"required": [], "optional": ["limit", "offset"]}, "errors": []}
+            ]
+        },
+        {
+            "name": "vault_health",
+            "title": "Vault health",
+            "description": "Check the health of the Vault password store: deployment checks, security policy, entries at risk, orphaned entries and integrity faults. Use it to find what an administrator has to fix. Entries are listed by id only, never by title, and no secret is returned. The HTTPS and proxy checks describe this MCP request, not a browser visit. Requires an app administrator, who fixes problems in Settings > Vault.",
+            "profiles": ["admin"],
+            "annotations": {"readOnlyHint": true},
+            "readTokens": true,
+            "argumentSchemas": {
+                "limit": {"type": "integer", "minimum": 1, "description": "Rows to return. Default and most: 50."},
+                "offset": {"type": "integer", "minimum": 0, "description": "Rows to skip. Use next_offset from the last page."}
+            },
+            "actions": [
+                {"name": "checks", "handler": "vaultChecks", "params": {"required": [], "optional": []}, "errors": []},
+                {"name": "policy", "handler": "vaultPolicy", "params": {"required": [], "optional": []}, "errors": []},
+                {"name": "at_risk", "handler": "vaultAtRisk", "params": {"required": [], "optional": ["limit", "offset"]}, "errors": []},
+                {"name": "orphans", "handler": "vaultOrphans", "params": {"required": [], "optional": ["limit", "offset"]}, "errors": []},
+                {"name": "integrity", "handler": "vaultIntegrity", "params": {"required": [], "optional": ["limit"]}, "errors": []}
+            ]
+        }
+    ],
+    "errors": {}
+}

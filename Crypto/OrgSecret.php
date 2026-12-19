@@ -3,7 +3,7 @@
 namespace Kanboard\Plugin\Vault\Crypto;
 
 /**
- * The org recovery secret key (spec: Recovery, "printed once, as base32 with a checksum"): the 32-byte X25519
+ * The org recovery secret key (spec: Recovery, "printed once, as base32 with a checksum"): the 32-byte X-Wing
  * secret key as 52 Crockford-base32 characters (the last one zero-padded), then RecoveryCode's 2 check
  * characters over the 32 bytes, in groups of 4. Input is normalised like a recovery code. The checksum only
  * catches typing slips; the real check is that the key's public key equals the stored org public key.

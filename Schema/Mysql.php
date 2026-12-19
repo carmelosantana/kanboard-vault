@@ -231,16 +231,22 @@ function version_2($pdo)
     add_column($pdo, 'vault_principals', 'live_user_id', 'INT NULL');
     add_column($pdo, 'vault_principals', 'rotate_requested', 'INT NOT NULL DEFAULT 0');
     add_column($pdo, 'vault_principals', 'notices', 'INT NOT NULL DEFAULT 0');
-    // Only rows not yet linked, and only to a user that exists: a re-run never relinks a deleted user's principal.
-    $pdo->exec('UPDATE vault_principals SET live_user_id = user_id WHERE live_user_id IS NULL AND user_id IN (SELECT id FROM users)');
+    // Backfill only before the FK is installed. A later NULL may be intentional.
+    if (! constraint_exists($pdo, 'vault_principals', 'vault_principals_live_user_fk')) {
+        $pdo->exec('UPDATE vault_principals SET live_user_id = user_id WHERE live_user_id IS NULL AND user_id IN (SELECT id FROM users)');
+    }
     add_constraint($pdo, 'vault_principals', 'vault_principals_live_user_fk', 'FOREIGN KEY(live_user_id) REFERENCES users(id) ON DELETE SET NULL');
 
     drop_user_fk($pdo, 'vault_grants', 'grantee_id');
-    $pdo->exec('DELETE FROM vault_grants WHERE grantee_id NOT IN (SELECT user_id FROM vault_principals)');
+    if (! constraint_exists($pdo, 'vault_grants', 'vault_grants_grantee_fk')) {
+        $pdo->exec('DELETE FROM vault_grants WHERE grantee_id NOT IN (SELECT user_id FROM vault_principals)');
+    }
     add_constraint($pdo, 'vault_grants', 'vault_grants_grantee_fk', 'FOREIGN KEY(grantee_id) REFERENCES vault_principals(user_id) ON DELETE CASCADE');
 
     drop_user_fk($pdo, 'vault_keys', 'principal_id');
-    $pdo->exec('DELETE FROM vault_keys WHERE principal_id NOT IN (SELECT user_id FROM vault_principals)');
+    if (! constraint_exists($pdo, 'vault_keys', 'vault_keys_principal_fk')) {
+        $pdo->exec('DELETE FROM vault_keys WHERE principal_id NOT IN (SELECT user_id FROM vault_principals)');
+    }
     add_constraint($pdo, 'vault_keys', 'vault_keys_principal_fk', 'FOREIGN KEY(principal_id) REFERENCES vault_principals(user_id) ON DELETE CASCADE');
 }
 
@@ -292,7 +298,10 @@ function version_4($pdo)
 {
     add_column($pdo, 'vault_share_reservations', 'share_expires_at', 'BIGINT NOT NULL DEFAULT 0');
     add_column($pdo, 'vault_shares', 'crypto_v', 'INT NOT NULL DEFAULT 1');
-    $pdo->exec('ALTER TABLE vault_shares MODIFY ciphertext MEDIUMTEXT NOT NULL');
+    if ($pdo->query("SELECT DATA_TYPE FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'vault_shares' AND COLUMN_NAME = 'ciphertext'")->fetchColumn() !== 'mediumtext') {
+        $pdo->exec('ALTER TABLE vault_shares MODIFY ciphertext MEDIUMTEXT NOT NULL');
+    }
 }
 
 // Server reader (P1); see Sqlite.php version_5 for the why. Every step checks before it alters, so a re-run after a

@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.0.0 — unreleased
+
+- Replace X25519 recipient seals with X-Wing (ML-KEM-768 + X25519) KEM envelopes for entries, groups, org recovery, Server access and share labels. PHP 8.6 with libsodium 1.0.22 or later is required.
+- Use a one-time client export and import for existing data. Vault has no in-place cryptographic migration; sharing grants must be recreated after import.
+- Run the browser import/export gate on PHP 8.6 and refuse Vault routes with an inline warning when X-Wing is unavailable.
+
+## 1.4.0 — 2026-12-19
+
+- Two read-only MCP tools for McpServer 0.7.0 or later. `vault_access` shows a caller their own vault status and their
+  own agents with the hourly read cap. `vault_health` shows app administrators the deployment checks, the security policy,
+  entries at risk, orphaned entries and integrity faults, with entries by id only.
+- No MCP tool reveals, stores or lists a secret, an entry title or a key. docs/security.md has the rule and the reasons.
+- Replaying an upgrade preserves principal links and skips completed table rebuilds and constraint changes.
+- The "sodium is missing" notice names the package for the PHP Kanboard runs on (php85-sodium on v1.2.58), not php84-sodium. The README's Docker example takes the PHP version from the image.
+
 ## 1.3.1 - 2026-12-11
 
 - Nine controls marked hidden (Rename, Share, Delete group, More, Edit and others) were visible with Harbor.

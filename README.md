@@ -16,7 +16,7 @@ object encryption. It requires PHP 8.6 with libsodium 1.0.22 or later. On unsupp
 its routes and shows an inline warning. See [the research note](docs/post-quantum-research.md) for the limits of
 this protection.
 
-> Status: v1.0.0 is not released yet.
+> Status: the post-quantum 2.0.0 cutover is not released yet.
 
 ## Requirements
 
@@ -177,6 +177,23 @@ refusal is logged in the owner's activity).
 Refusals come back as `{ok: false, reason}`: `not_agent`, `bad_vault_key`, `rate_limited`, `not_found`, `conflict`,
 `agents_unavailable`, `payload_invalid`, `payload_too_large`, or `error` for an unexpected failure (logged by class
 only).
+
+## MCP tools
+
+With **McpServer** 0.7.0 or later, an MCP client gets two read-only tools. Read-only tokens may call both. Vault works the
+same without McpServer.
+
+| Tool | Actions | Who |
+|---|---|---|
+| `vault_access` | `status`: no vault, a person's vault or an agent's vault. `agents`: your own agents, their vault access and hourly read cap. | Any signed-in user, for themselves |
+| `vault_health` (on `/mcp/admin`) | `checks`, `policy`, `at_risk`, `orphans`, `integrity`: what Settings → Vault shows, with entries by id. | App administrators |
+
+No MCP tool reveals, stores or lists a secret, an entry title, a username, a URL, a key or a file path, whatever the token
+or the approval. An agent that needs a secret uses the JSON-RPC API above with its own vault key, or a plugin reads an entry
+shared with Server. A person adds new secrets in Vault. [docs/security.md](docs/security.md#mcp) has the reasons.
+
+The HTTPS and proxy checks describe the MCP request itself, so they can differ from what Settings → Vault shows in a
+browser. Lists return at most 50 rows; pass `next_offset` as `offset` for the next page.
 
 ## Server sharing
 
@@ -442,18 +459,18 @@ activity view shows the same events either way.
 
 ## Development
 
-The PHPUnit suite runs inside the
-[Kanboard plugins harness](https://github.com/carmelosantana/kanboard-plugins), next to this checkout:
+The PHPUnit suite runs with the pinned X-Wing PHP 8.6 image and a Kanboard checkout with Composer dependencies installed.
+By default, the script reads `../testing/kanboard-src` and `../testing/phpunit.phar`; set `KB_SOURCE` and
+`PHPUNIT_PHAR` if yours are elsewhere:
 
 ```sh
-./testing/run-plugin-tests.sh Vault                 # SQLite
-./testing/run-realdb-tests.sh Vault mariadb         # MariaDB 11.4, throwaway container
-./testing/run-realdb-tests.sh Vault postgres        # Postgres 17, throwaway container
-node --test Vault/Test/js                           # the browser code, zero dependencies
+bash Test/post-quantum/run-unit.sh
+node --test Test/js
 ```
 
-`run-realdb-tests.sh` starts the database in a throwaway container on an internal Docker network (no route out),
-mounts only what the suite needs, and removes everything afterwards.
+`Test/e2e/mcp.sh` calls both MCP tools over HTTP on a throwaway container and searches every reply, the database and
+the debug log for the secrets it planted. It needs McpServer 0.7.0 or later, Agents, and a Kanboard source checkout;
+its header lists the setup.
 
 ### The KeePassXC gate (CI)
 
@@ -468,7 +485,7 @@ Run it locally with Docker, Node 22 and Chrome:
 bash Vault/Test/kdbx-gate/run.sh
 ```
 
-It builds a throwaway Kanboard from `../testing/Dockerfile.sodium` (override with `KB_DOCKERFILE`) on a random
+It builds a throwaway Kanboard on PHP 8.6 from `../testing/kanboard-src` (override with `KB_SOURCE`) on a random
 `127.0.0.1` port, never your dev stack. `CHROME` sets the browser path; `KDBX_GATE_KEEP=1` keeps the work folder.
 
 `Test/fixtures` holds private keys for software authenticators that exist only in the tests. They are not secrets;

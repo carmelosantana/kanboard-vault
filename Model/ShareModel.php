@@ -34,7 +34,7 @@ use PDO;
 //   reserve()   (creator, their sid_hash, 1h|1d|7d): a reservation row holding only id_hash, bound to the creator and
 //               their session for RESERVATION_TTL seconds, with the share expiry the AD will carry.
 //   finalize()  consumes the reservation once, in one exclusive transaction, and stores the share. The label, if any,
-//               is sealed to the creator's public key (crypto_box_seal of enc("share_label", id_hash, label)).
+//               is sealed to the creator's X-Wing public key with the id hash as context.
 //   reveal()    throttled per client IP first (REVEAL_WINDOW and REVEAL_DAY buckets; a refusal throws rate_limited and
 //               is audited per window, R39). Then, in one exclusive transaction (VaultLock: BEGIN IMMEDIATE on SQLite,
 //               the vault_meta row FOR UPDATE elsewhere, plus FOR UPDATE on the share row there): find the row by

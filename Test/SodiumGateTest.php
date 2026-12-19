@@ -69,4 +69,18 @@ class SodiumGateTest extends Base
         $this->assertStringContainsString('X-Wing', $src);
         $this->assertStringNotContainsString('<script', $src);
     }
+
+    public function testNoticeNamesTheRequiredPostQuantumRuntime(): void
+    {
+        $src = file_get_contents(__DIR__.'/../Template/layout/sodium_notice.php');
+        $this->assertStringContainsString('PHP 8.6', $src);
+        $this->assertStringContainsString('libsodium 1.0.22', $src);
+    }
+
+    public function testReadmeStatesTheRequiredPostQuantumRuntime(): void
+    {
+        $readme = file_get_contents(__DIR__.'/../README.md');
+        $this->assertStringContainsString('PHP `>=8.6`', $readme);
+        $this->assertStringContainsString('libsodium `>=1.0.22`', $readme);
+    }
 }

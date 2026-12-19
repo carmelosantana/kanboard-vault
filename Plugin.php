@@ -16,6 +16,7 @@ use Kanboard\Plugin\Vault\Model\GrantModel;
 use Kanboard\Plugin\Vault\Model\HardwareKeys;
 use Kanboard\Plugin\Vault\Model\Importer;
 use Kanboard\Plugin\Vault\Model\Housekeeping;
+use Kanboard\Plugin\Vault\Model\McpVault;
 use Kanboard\Plugin\Vault\Model\Notifier;
 use Kanboard\Plugin\Vault\Model\ObjectStore;
 use Kanboard\Plugin\Vault\Model\PrincipalModel;
@@ -158,10 +159,32 @@ class Plugin extends Base
         return PostQuantumRuntime::available();
     }
 
+    // McpServer asks this first: without libsodium Vault registers no services, so it offers no tools either.
+    public function isMcpProviderEnabled(): bool
+    {
+        return $this->isSupported();
+    }
+
+    // The handlers mcp-tools.json names. Read-only metadata; see McpVault.
+    /** @return array<string, \Closure> */
+    public function getMcpHandlers(): array
+    {
+        $vault = new McpVault($this->container);
+        return [
+            'vaultStatus' => $vault->status(...),
+            'vaultAgents' => $vault->agents(...),
+            'vaultChecks' => $vault->checks(...),
+            'vaultPolicy' => $vault->policy(...),
+            'vaultAtRisk' => $vault->atRisk(...),
+            'vaultOrphans' => $vault->orphans(...),
+            'vaultIntegrity' => $vault->integrity(...),
+        ];
+    }
+
     public function getPluginName(): string        { return 'Vault'; }
     public function getPluginDescription(): string { return t('Encrypted password store with per-user keys behind a separate vault passphrase, shared groups, agent access and one-time share links.'); }
     public function getPluginAuthor(): string      { return 'Carmelo Santana'; }
-    public function getPluginVersion(): string     { return '1.3.1'; }
+    public function getPluginVersion(): string     { return '2.0.0'; }
     public function getPluginHomepage(): string    { return 'https://github.com/carmelosantana/kanboard-vault'; }
     public function getCompatibleVersion(): string { return '>=1.2.47'; }
 }

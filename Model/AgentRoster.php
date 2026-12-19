@@ -46,7 +46,7 @@ class AgentRoster extends Base
     /** @return list<int> the owner's agents */
     public function agentsOf(int $ownerId): array
     {
-        return array_map('intval', array_column($this->query('SELECT agent_user_id FROM agents WHERE owner_user_id = ?', [$ownerId]), 'agent_user_id'));
+        return array_map('intval', array_column($this->query('SELECT agent_user_id FROM agents WHERE owner_user_id = ? ORDER BY agent_user_id', [$ownerId]), 'agent_user_id'));
     }
 
     public function ownerOf(int $agentId): ?int

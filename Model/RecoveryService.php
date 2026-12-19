@@ -23,7 +23,7 @@ use ValueError;
 //   The use is one transaction: the code's wrap is re-checked, hardware keys and sessions go, and the rotation's
 //   start (which deletes every old wrap, the recovery wrap included, and writes the new passphrase's pending wrap)
 //   commits with it. A failure before that commit changes nothing, so the old code stays valid.
-// - The org wrap is also a vault_wraps row, method 'org': crypto_box_seal(enc("orgwrap", principal_id, sk), org_pk)
+// - The org wrap is also a vault_wraps row, method 'org': an X-Wing envelope bound to the principal id.
 //   in wrapped_sk (no nonce, no KDF). Living in vault_wraps means RotationService::start deletes it with the
 //   other wraps; start re-seals it to sk2 when the policy still allows it, and finish activates it.
 // - Org recovery and code use run a rotation that keeps only the new passphrase: hardware-key wraps go with
