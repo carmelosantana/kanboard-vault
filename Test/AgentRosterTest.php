@@ -65,6 +65,15 @@ class AgentRosterTest extends Base
         parent::tearDown();
     }
 
+    // Kills: an unordered roster read, which Postgres may return differently for each page of vault_access agents.
+    public function testAnOwnersAgentsComeInIdOrder(): void
+    {
+        $this->agentsTable();
+        $this->adoptAgent($this->alice, 902);
+        $this->adoptAgent($this->alice, 901);
+        $this->assertSame([901, 902], (new AgentRoster($this->container, self::class))->agentsOf($this->alice));
+    }
+
     private function roster(array $agents): void
     {
         // Pimple freezes a service once read, so it is set again from scratch each time.
