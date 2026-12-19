@@ -4,6 +4,7 @@ require_once __DIR__.'/Support/VaultFixture.php';
 
 use Kanboard\Plugin\Vault\Crypto\Aead;
 use Kanboard\Plugin\Vault\Crypto\Sealer;
+use Kanboard\Plugin\Vault\Crypto\KeyAlg;
 use Kanboard\Plugin\Vault\Model\GrantModel;
 use Kanboard\Plugin\Vault\Model\ObjectStore;
 use Kanboard\Plugin\Vault\Model\RecipientResolver;
@@ -44,10 +45,10 @@ class GrantTest extends Base
 
     private function enrol(int $userId): string
     {
-        $keypair = sodium_crypto_box_keypair();
+        [$sk, $pk] = KeyAlg::generate();
         $this->pdo()->prepare("INSERT INTO vault_principals (user_id, kind, public_key, key_gen, state, created_at, live_user_id) VALUES (?, 'human', ?, 1, 'active', ?, ?)")
-            ->execute([$userId, base64_encode(sodium_crypto_box_publickey($keypair)), $this->now, $userId]);
-        return sodium_crypto_box_secretkey($keypair);
+            ->execute([$userId, base64_encode($pk), $this->now, $userId]);
+        return $sk;
     }
 
     private function store(): ObjectStore
@@ -104,7 +105,7 @@ class GrantTest extends Base
 
     private function keypair(string $sk): string
     {
-        return sodium_crypto_box_keypair_from_secretkey_and_publickey($sk, sodium_crypto_box_publickey_from_secretkey($sk));
+        return $sk;
     }
 
     // What a principal could keep from a backup: their sealed DEK, opened with their sk.
@@ -196,7 +197,7 @@ class GrantTest extends Base
         $g = $this->group();
         $e = $this->entry($g, 'mine');
         $dek = $this->stolenDek('entry', $e, $this->alice, $this->aliceSk);
-        $pk = sodium_crypto_box_publickey_from_secretkey($this->carolSk);
+        $pk = KeyAlg::publicFromSecret($this->carolSk);
         foreach ([['entry', $e, $dek], ['group', $g, $this->stolenDek('group', $g, $this->alice, $this->aliceSk)]] as [$t, $id, $d]) {
             $this->pdo()->prepare('INSERT INTO vault_keys (object_type, object_id, principal_id, principal_key_gen, key_epoch, sealed_dek) VALUES (?, ?, ?, 1, 1, ?)')
                 ->execute([$t, $id, $this->carol, base64_encode(Sealer::sealDek($d, $t, $id, 1, $this->carol, $pk))]);

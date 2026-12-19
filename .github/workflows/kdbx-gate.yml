@@ -20,14 +20,12 @@ jobs:
         with:
           path: Vault
           persist-credentials: false
-      # The throwaway Kanboard image comes from kanboard-plugin-ci's testing/Dockerfile.sodium, at a pinned commit.
+      # The browser gate builds Kanboard on the pinned PHP 8.6 X-Wing image.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          repository: carmelosantana/kanboard-plugin-ci
-          ref: 21719ae8cc49d656a3644da8ea6c30093f0345be
-          path: harness
-          sparse-checkout: testing/Dockerfile.sodium
-          sparse-checkout-cone-mode: false
+          repository: kanboard/kanboard
+          ref: 9879571e13a6fb141515505d5961b174fa51cd39 # 1.2.58
+          path: kanboard
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -35,6 +33,6 @@ jobs:
           package-manager-cache: false
       - name: KDBX gate
         env:
-          KB_DOCKERFILE: ${{ github.workspace }}/harness/testing/Dockerfile.sodium
+          KB_SOURCE: ${{ github.workspace }}/kanboard
           CHROME: /usr/bin/google-chrome
         run: bash Vault/Test/kdbx-gate/run.sh

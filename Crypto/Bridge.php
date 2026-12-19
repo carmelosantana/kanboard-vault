@@ -54,12 +54,6 @@ final class Bridge
 
     private static function matches(#[\SensitiveParameter] string $sk, string $pk): bool
     {
-        try {
-            return strlen($sk) === SODIUM_CRYPTO_BOX_SECRETKEYBYTES
-                && strlen($pk) === SODIUM_CRYPTO_BOX_PUBLICKEYBYTES
-                && hash_equals($pk, sodium_crypto_box_publickey_from_secretkey($sk));
-        } catch (\SodiumException) {
-            return false;
-        }
+        return KeyAlg::matches($sk, $pk);
     }
 }

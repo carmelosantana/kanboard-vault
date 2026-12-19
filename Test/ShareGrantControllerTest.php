@@ -140,9 +140,9 @@ class ShareGrantControllerTest extends Base
     private function agent(string $username): int
     {
         $id = (int) $this->container['userModel']->create(['username' => $username, 'password' => 'agent unusable password 1']);
-        $kp = sodium_crypto_box_keypair();
+        [$sk, $pk] = \Kanboard\Plugin\Vault\Crypto\KeyAlg::generate();
         $this->pdo()->prepare("INSERT INTO vault_principals (user_id, kind, public_key, key_gen, state, created_at, live_user_id) VALUES (?, 'agent', ?, 1, 'active', ?, ?)")
-            ->execute([$id, base64_encode(sodium_crypto_box_publickey($kp)), $this->now, $id]);
+            ->execute([$id, base64_encode($pk), $this->now, $id]);
         return $id;
     }
 

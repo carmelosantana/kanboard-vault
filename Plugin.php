@@ -9,6 +9,7 @@ use Kanboard\Plugin\Vault\Api\VaultAgentProcedure;
 use Kanboard\Plugin\Vault\Console\OrgKeygenCommand;
 use Kanboard\Plugin\Vault\Console\OrgRecoverCommand;
 use Kanboard\Plugin\Vault\Console\PurgeCommand;
+use Kanboard\Plugin\Vault\Crypto\PostQuantumRuntime;
 use Kanboard\Plugin\Vault\Model\AuditModel;
 use Kanboard\Plugin\Vault\Model\FileKeyProvider;
 use Kanboard\Plugin\Vault\Model\GrantModel;
@@ -36,7 +37,7 @@ class Plugin extends Base
         // The old shared name SettingsController took core's admin rule; this one would fall to the app-user default (#7337).
         $this->applicationAccessMap->add('VaultSettingsController', '*', Role::APP_ADMIN);
 
-        // Without libsodium there is no safe crypto: register only the admin notice, no routes.
+        // Refuse all Vault routes when the X-Wing runtime is absent.
         if (! $this->isSupported()) {
             $this->hook->on('template:layout:top', ['template' => 'Vault:layout/sodium_notice']);
             return;
@@ -154,7 +155,7 @@ class Plugin extends Base
 
     public function isSupported(): bool
     {
-        return function_exists('sodium_crypto_pwhash');
+        return PostQuantumRuntime::available();
     }
 
     public function getPluginName(): string        { return 'Vault'; }

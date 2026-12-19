@@ -1,6 +1,7 @@
 <?php
 namespace Kanboard\Plugin\Vault\Model;
 
+use Kanboard\Plugin\Vault\Crypto\KeyAlg;
 use Closure;
 use InvalidArgumentException;
 use Kanboard\Core\Base;
@@ -265,9 +266,7 @@ class RotationService extends Base
     public function start(int $userId, #[\SensitiveParameter] string $sk1, #[\SensitiveParameter] array $survivingFactors): string
     {
         $factors = self::checkFactors($survivingFactors);
-        $keypair = sodium_crypto_box_keypair();
-        $sk2 = sodium_crypto_box_secretkey($keypair);
-        $pk2 = sodium_crypto_box_publickey($keypair);
+        [$sk2, $pk2] = KeyAlg::generate();
         $t0 = microtime(true);
         try {
             $this->lock()->exclusive(function () use ($userId, $sk1, $sk2, $pk2, $factors): void {
@@ -347,7 +346,6 @@ class RotationService extends Base
             sodium_memzero($sk2);
             throw $e;
         } finally {
-            sodium_memzero($keypair);
         }
     }
 
@@ -625,8 +623,8 @@ class RotationService extends Base
             [$type, $id, $userId]
         );
         $keypairs = [
-            sodium_crypto_box_keypair_from_secretkey_and_publickey($sk1, sodium_crypto_box_publickey_from_secretkey($sk1)),
-            sodium_crypto_box_keypair_from_secretkey_and_publickey($sk2, sodium_crypto_box_publickey_from_secretkey($sk2)),
+            $sk1,
+            $sk2,
         ];
         try {
             foreach ($rows as $r) {
@@ -700,8 +698,8 @@ class RotationService extends Base
     private static function publicKey(#[\SensitiveParameter] string $sk): ?string
     {
         try {
-            return sodium_crypto_box_publickey_from_secretkey($sk);
-        } catch (SodiumException|ValueError) {
+            return KeyAlg::publicFromSecret($sk);
+        } catch (CryptoException|SodiumException|ValueError) {
             return null;
         }
     }

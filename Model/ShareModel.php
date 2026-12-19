@@ -6,6 +6,7 @@ use InvalidArgumentException;
 use Kanboard\Core\Base;
 use Kanboard\Plugin\Vault\Crypto\CryptoException;
 use Kanboard\Plugin\Vault\Crypto\Encoding;
+use Kanboard\Plugin\Vault\Crypto\XWingEnvelope;
 use Kanboard\Plugin\Vault\Crypto\Wraps;
 use PDO;
 
@@ -207,18 +208,13 @@ class ShareModel extends Base
             'SELECT id_hash, has_passphrase, sealed_label, created_at, expires_at FROM vault_shares WHERE creator_id = ? AND expires_at > ? ORDER BY created_at DESC, id_hash',
             [$creatorId, $this->now()]
         );
-        $keypair = sodium_crypto_box_keypair_from_secretkey_and_publickey($sk, sodium_crypto_box_publickey_from_secretkey($sk));
-        try {
-            return array_map(fn (array $r): array => [
+        return array_map(fn (array $r): array => [
                 'id_hash' => (string) $r['id_hash'],
-                'label' => $r['sealed_label'] === null ? null : self::openLabel((string) $r['sealed_label'], $keypair, (string) $r['id_hash']),
+                'label' => $r['sealed_label'] === null ? null : self::openLabel((string) $r['sealed_label'], $sk, (string) $r['id_hash']),
                 'has_passphrase' => (int) $r['has_passphrase'] === 1,
                 'created_at' => (int) $r['created_at'],
                 'expires_at' => (int) $r['expires_at'],
             ], $rows);
-        } finally {
-            sodium_memzero($keypair);
-        }
     }
 
     private function throttle(string $ip): void
@@ -297,7 +293,7 @@ class ShareModel extends Base
         $r = $db->fetchOne('SELECT new_pk FROM vault_rotations WHERE user_id = ?', [$creatorId]);
         $key = $r !== null ? (string) $r['new_pk'] : ($p === null ? '' : (string) $p['public_key']);
         $pk = $p === null ? false : base64_decode($key, true);
-        if ($pk === false || strlen($pk) !== SODIUM_CRYPTO_BOX_PUBLICKEYBYTES) {
+        if ($pk === false || strlen($pk) !== SODIUM_CRYPTO_KEM_PUBLICKEYBYTES) {
             throw new VaultException('not_enrolled');
         }
         return self::seal($idHash, $label, $pk);
@@ -305,7 +301,7 @@ class ShareModel extends Base
 
     private static function seal(string $idHash, string $label, string $pk): string
     {
-        return base64_encode(sodium_crypto_box_seal(Encoding::enc('share_label', $idHash, $label), $pk));
+        return base64_encode(XWingEnvelope::seal($label, $pk, 'share_label', $idHash));
     }
 
     // R58: re-seals the creator's labels that open with sk1 to pk2. RotationService::sweepBatch calls it inside the
@@ -317,34 +313,27 @@ class ShareModel extends Base
         if ($rows === []) {
             return 0;
         }
-        $keypair = sodium_crypto_box_keypair_from_secretkey_and_publickey($sk1, sodium_crypto_box_publickey_from_secretkey($sk1));
         $n = 0;
-        try {
-            foreach ($rows as $row) {
+        foreach ($rows as $row) {
                 $idHash = (string) $row['id_hash'];
-                $label = self::openLabel((string) $row['sealed_label'], $keypair, $idHash);
+                $label = self::openLabel((string) $row['sealed_label'], $sk1, $idHash);
                 if ($label === null) {
                     continue;
                 }
                 $db->execute('UPDATE vault_shares SET sealed_label = ? WHERE id_hash = ?', [self::seal($idHash, $label, $pk2), $idHash]);
                 $n++;
-            }
-        } finally {
-            sodium_memzero($keypair);
         }
         return $n;
     }
 
-    private static function openLabel(string $sealed, #[\SensitiveParameter] string $keypair, string $idHash): ?string
+    private static function openLabel(string $sealed, #[\SensitiveParameter] string $sk, string $idHash): ?string
     {
         $raw = base64_decode($sealed, true);
         if ($raw === false) {
             return null;
         }
         try {
-            $plain = Wraps::sealOpen($raw, $keypair, 'label');
-            $prefix = Encoding::enc('share_label', $idHash);
-            return Wraps::field($plain, $prefix, strlen($plain) - strlen($prefix) - 4, 'label');
+            return XWingEnvelope::open($raw, $sk, 'share_label', $idHash);
         } catch (CryptoException | \ValueError) {
             return null;
         }

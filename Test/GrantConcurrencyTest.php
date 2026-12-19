@@ -37,10 +37,10 @@ class GrantConcurrencyTest extends Base
         mkdir($this->dir, 0700);
         $pdo = VaultTestFileDb::connect($this->path);
         foreach ([$this->alice, $this->bob, $this->carol] as $id) {
-            $kp = sodium_crypto_box_keypair();
+            [$sk, $pk] = \Kanboard\Plugin\Vault\Crypto\KeyAlg::generate();
             $pdo->prepare("INSERT INTO vault_principals (user_id, kind, public_key, key_gen, state, created_at, live_user_id) VALUES (?, 'human', ?, 1, 'active', ?, ?)")
-                ->execute([$id, base64_encode(sodium_crypto_box_publickey($kp)), self::NOW, $id]);
-            $this->sk[$id] = sodium_crypto_box_secretkey($kp);
+                ->execute([$id, base64_encode($pk), self::NOW, $id]);
+            $this->sk[$id] = $sk;
         }
     }
 
@@ -122,7 +122,7 @@ class GrantConcurrencyTest extends Base
     {
         $r = $this->row($c, "SELECT key_epoch, sealed_dek FROM vault_keys WHERE object_type = 'entry' AND object_id = ? AND principal_id = ?", [$entry, $principal]);
         $sk = $this->sk[$principal];
-        $kp = sodium_crypto_box_keypair_from_secretkey_and_publickey($sk, sodium_crypto_box_publickey_from_secretkey($sk));
+        $kp = $sk;
         return Sealer::openDek(base64_decode($r['sealed_dek']), $kp, 'entry', $entry, (int) $r['key_epoch'], $principal);
     }
 

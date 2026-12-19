@@ -145,7 +145,7 @@ class VaultSettings extends Base
     {
         $row = $this->vdb()->fetchOne('SELECT org_pk FROM vault_meta WHERE id = 1');
         $pk = $row === null || $row['org_pk'] === null ? false : base64_decode((string) $row['org_pk'], true);
-        return $pk === false || strlen($pk) !== SODIUM_CRYPTO_BOX_PUBLICKEYBYTES ? null : $pk;
+        return $pk === false || strlen($pk) !== SODIUM_CRYPTO_KEM_PUBLICKEYBYTES ? null : $pk;
     }
 
     // payload_invalid for a value the key doesn't accept; the canonical string to store otherwise.

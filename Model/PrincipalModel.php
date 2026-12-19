@@ -1,6 +1,7 @@
 <?php
 namespace Kanboard\Plugin\Vault\Model;
 
+use Kanboard\Plugin\Vault\Crypto\KeyAlg;
 use Closure;
 use Kanboard\Core\Base;
 use Kanboard\Plugin\Vault\Crypto\Kdf;
@@ -8,7 +9,7 @@ use Kanboard\Plugin\Vault\Crypto\Wraps;
 use PDOException;
 use RuntimeException;
 
-// Vault principals (spec: Principals and wraps): an X25519 keypair per enrolled user, with sk only in wraps.
+// Vault principals (spec: Principals and wraps): an X-Wing keypair per enrolled user, with sk only in wraps.
 // Human enrolment creates the principal and its 'passphrase' wrap in one exclusive transaction: the wrap
 // row is inserted first, then sealed with its own id in the AD (R10).
 class PrincipalModel extends Base
@@ -110,14 +111,12 @@ class PrincipalModel extends Base
         if ($slot === null) {
             throw new VaultException($this->slots->lastBusy() === ArgonSlots::BUSY_GLOBAL ? 'busy_global' : 'busy');
         }
-        $keypair = $sk = $ikm = $kek = '';
+        $sk = $ikm = $kek = '';
         try {
             $salt = random_bytes(SODIUM_CRYPTO_PWHASH_SALTBYTES);
             $ikm = ($this->argon2)($passphrase, $salt, Kdf::DEFAULT_OPS, Kdf::DEFAULT_MEM);
             $kek = Kdf::kek($ikm, 'passphrase');
-            $keypair = sodium_crypto_box_keypair();
-            $sk = sodium_crypto_box_secretkey($keypair);
-            $pk = sodium_crypto_box_publickey($keypair);
+            [$sk, $pk] = KeyAlg::generate();
             $now = $this->now();
             (new VaultLock($this->container))->exclusive(function () use ($userId, $pk, $sk, $kek, $salt, $now): void {
                 $db = new VaultDb($this->container);
@@ -155,7 +154,6 @@ class PrincipalModel extends Base
                 AuditModel::of($this->container, $this->clock)->record('enroll', ['actor_user_id' => $userId]);
             });
         } finally {
-            sodium_memzero($keypair);
             sodium_memzero($sk);
             sodium_memzero($ikm);
             sodium_memzero($kek);

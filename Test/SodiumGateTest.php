@@ -8,7 +8,7 @@ class SodiumGateTest extends Base
 {
     public function testIsSupportedTracksSodiumPwhash(): void
     {
-        $this->assertSame(function_exists('sodium_crypto_pwhash'), (new Plugin($this->container))->isSupported());
+        $this->assertSame(\Kanboard\Plugin\Vault\Crypto\PostQuantumRuntime::available(), (new Plugin($this->container))->isSupported());
     }
 
     public function testWithoutSodiumOnlyTheNoticeIsRegistered(): void
@@ -62,11 +62,11 @@ class SodiumGateTest extends Base
         $this->assertSame($this->container['vaultNotifier'], \Kanboard\Plugin\Vault\Model\Notifier::of($this->container));
     }
 
-    public function testNoticeRendersForAdminsOnly(): void
+    public function testNoticeRendersForAllUsers(): void
     {
         $src = file_get_contents(__DIR__.'/../Template/layout/sodium_notice.php');
-        $this->assertStringContainsString('$this->user->isAdmin()', $src);
-        $this->assertStringContainsString('sodium', $src);
+        $this->assertStringContainsString('vault-crypto-warning', $src);
+        $this->assertStringContainsString('X-Wing', $src);
         $this->assertStringNotContainsString('<script', $src);
     }
 }

@@ -53,21 +53,9 @@ final class KeyAlg
         }
     }
 
-    /** The envelope opener takes the X-Wing seed itself. */
-    public static function openKey(#[\SensitiveParameter] string $secret, string $public): string
-    {
-        if (! self::matches($secret, $public)) {
-            throw new CryptoException('principal: key mismatch');
-        }
-        return $secret;
-    }
-
     public static function available(): bool
     {
-        return function_exists('sodium_crypto_kem_keypair')
-            && function_exists('sodium_crypto_kem_seed_keypair')
-            && function_exists('sodium_crypto_kem_enc')
-            && function_exists('sodium_crypto_kem_dec');
+        return PostQuantumRuntime::available();
     }
 
     private static function requireRuntime(): void

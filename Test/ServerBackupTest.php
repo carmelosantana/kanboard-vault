@@ -74,7 +74,7 @@ class ServerBackupTest extends Base
         } catch (\Throwable) {
             return [];
         }
-        $keypair = sodium_crypto_box_keypair_from_secretkey_and_publickey($sk, $pk);
+        $keypair = $sk;
         $entries = array_column($tables['vault_entries'], null, 'id');
         $opened = [];
         foreach ($tables['vault_keys'] as $k) {

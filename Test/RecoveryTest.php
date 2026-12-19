@@ -6,6 +6,7 @@ use Kanboard\Plugin\Vault\Console\OrgKeygenCommand;
 use Kanboard\Plugin\Vault\Console\OrgRecoverCommand;
 use Kanboard\Plugin\Vault\Crypto\CryptoException;
 use Kanboard\Plugin\Vault\Crypto\Kdf;
+use Kanboard\Plugin\Vault\Crypto\KeyAlg;
 use Kanboard\Plugin\Vault\Crypto\OrgSecret;
 use Kanboard\Plugin\Vault\Crypto\RecoveryCode;
 use Kanboard\Plugin\Vault\Crypto\Wraps;
@@ -135,12 +136,12 @@ class RecoveryTest extends Base
     private function orgKeypair(string $display): string
     {
         $sk = OrgSecret::parse($display);
-        return sodium_crypto_box_keypair_from_secretkey_and_publickey($sk, sodium_crypto_box_publickey_from_secretkey($sk));
+        return $sk;
     }
 
     private function pk(string $sk): string
     {
-        return sodium_crypto_box_publickey_from_secretkey($sk);
+        return KeyAlg::publicFromSecret($sk);
     }
 
     // A hardware key as T20 will leave it: a vault_webauthn row and a passphrase+prf wrap of the current sk.
@@ -150,7 +151,7 @@ class RecoveryTest extends Base
         $this->pdo()->prepare("INSERT INTO vault_webauthn (user_id, credential_id, cose_public_key, sign_count, prf_salt, label, origin, rp_id, created_at) VALUES (?, 'Y3JlZDE', 'Y29zZQ==', 0, 'cHJm', 'YubiKey', 'https://kb.example', 'kb.example', ?)")
             ->execute([$userId, $this->now]);
         $salt = random_bytes(SODIUM_CRYPTO_PWHASH_SALTBYTES);
-        $this->pdo()->prepare("INSERT INTO vault_wraps (user_id, method, credential_id, kdf_salt, kdf_ops, kdf_mem, status, key_gen, nonce, wrapped_sk, crypto_v, created_at) VALUES (?, 'passphrase+prf', 'Y3JlZDE', ?, 3, 67108864, 'active', ?, '', '', 1, ?)")
+        $this->pdo()->prepare("INSERT INTO vault_wraps (user_id, method, credential_id, kdf_salt, kdf_ops, kdf_mem, status, key_gen, nonce, wrapped_sk, crypto_v, created_at) VALUES (?, 'passphrase+prf', 'Y3JlZDE', ?, 3, 67108864, 'active', ?, '', '', 2, ?)")
             ->execute([$userId, base64_encode($salt), (int) $p['key_gen'], $this->now]);
         $id = (int) $this->pdo()->lastInsertId();
         $w = Wraps::wrap($sk, random_bytes(32), $userId, 'passphrase+prf', 'Y3JlZDE', $id);
@@ -373,7 +374,7 @@ class RecoveryTest extends Base
         $this->addHardwareKey($this->alice, $sk1);
         $before = $this->principal($this->alice);
 
-        $wrong = OrgSecret::format(sodium_crypto_box_secretkey(sodium_crypto_box_keypair()));
+        $wrong = OrgSecret::format(KeyAlg::generate()[0]);
         $this->assertVaultError('recovery_failed', fn () => $this->recovery()->orgRecover('alice-the-auditor', $wrong, self::NEW_PASS));
         $this->assertVaultError('recovery_failed', fn () => $this->recovery()->orgRecover('nobody-here', $display, self::NEW_PASS));
         $this->assertVaultError('recovery_failed', fn () => $this->recovery()->orgRecover('bob', $display, self::NEW_PASS)); // no org wrap yet
@@ -440,7 +441,7 @@ class RecoveryTest extends Base
         $this->assertSame(base64_encode($pk), $this->row('SELECT org_pk FROM vault_meta WHERE id = 1')['org_pk']);
 
         $dump = vault_test_dump($this->pdo());
-        foreach ([base64_encode($sk), bin2hex($sk), $display, str_replace('-', '', $display), base64_encode(sodium_crypto_box_keypair_from_secretkey_and_publickey($sk, $pk))] as $needle) {
+        foreach ([base64_encode($sk), bin2hex($sk), $display, str_replace('-', '', $display), base64_encode($sk.$pk)] as $needle) {
             $this->assertStringNotContainsString($needle, $dump);
         }
 

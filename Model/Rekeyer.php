@@ -1,6 +1,7 @@
 <?php
 namespace Kanboard\Plugin\Vault\Model;
 
+use Kanboard\Plugin\Vault\Crypto\KeyAlg;
 use Closure;
 use Kanboard\Core\Base;
 use Kanboard\Plugin\Vault\Crypto\Aead;
@@ -329,8 +330,8 @@ class Rekeyer extends Base
             return null;
         }
         try {
-            $pk = sodium_crypto_box_publickey_from_secretkey($sk);
-        } catch (SodiumException|ValueError) {
+            $pk = KeyAlg::publicFromSecret($sk);
+        } catch (CryptoException|SodiumException|ValueError) {
             return null;
         }
         if (hash_equals($principal['public_key'], $pk)) {
@@ -380,22 +381,22 @@ class Rekeyer extends Base
             return [];
         }
         try {
-            $pk = sodium_crypto_box_publickey_from_secretkey($sk);
+            $pk = KeyAlg::publicFromSecret($sk);
             if (hash_equals($principal['public_key'], $pk)) {
-                return [$principal['key_gen'] => sodium_crypto_box_keypair_from_secretkey_and_publickey($sk, $pk)];
+                return [$principal['key_gen'] => $sk];
             }
-        } catch (SodiumException|ValueError) {
+        } catch (CryptoException|SodiumException|ValueError) {
             return [];
         }
         $rotation = $this->rotation($db, $userId);
         if ($rotation === null || ! hash_equals($rotation['new_pk'], $pk) || ! hash_equals($rotation['old_pk'], $principal['public_key'])) {
             return [];
         }
-        $out = [$principal['key_gen'] + 1 => sodium_crypto_box_keypair_from_secretkey_and_publickey($sk, $pk)];
+        $out = [$principal['key_gen'] + 1 => $sk];
         $sk1 = '';
         try {
             $sk1 = Bridge::open($rotation['bridge_nonce'], $rotation['bridge'], $sk, $userId, $rotation['old_pk'], $rotation['new_pk']);
-            $out[$principal['key_gen']] = sodium_crypto_box_keypair_from_secretkey_and_publickey($sk1, $rotation['old_pk']);
+            $out[$principal['key_gen']] = $sk1;
         } catch (CryptoException|SodiumException|ValueError) {
             // The bridge doesn't open: only the next generation is reachable.
         } finally {
@@ -427,7 +428,7 @@ class Rekeyer extends Base
             return null;
         }
         $pk = base64_decode((string) $row['public_key'], true);
-        if ($pk === false || strlen($pk) !== SODIUM_CRYPTO_BOX_PUBLICKEYBYTES) {
+        if ($pk === false || strlen($pk) !== SODIUM_CRYPTO_KEM_PUBLICKEYBYTES) {
             return null;
         }
         return ['public_key' => $pk, 'key_gen' => (int) $row['key_gen'], 'kind' => (string) $row['kind']];

@@ -3,7 +3,7 @@
 namespace Kanboard\Plugin\Vault\Crypto;
 
 /**
- * Wraps of a principal's X25519 secret key.
+ * Wraps of a principal's X-Wing secret seed.
  *
  * AEAD wraps (passphrase, passphrase+prf, recovery, agent) are vault_wraps rows:
  * id, user_id (the principal), method, credential_id (NULL unless passphrase+prf),
@@ -14,7 +14,7 @@ namespace Kanboard\Plugin\Vault\Crypto;
  */
 final class Wraps
 {
-    public const CRYPTO_V = 1;
+    public const CRYPTO_V = 2;
     // The methods of a human's or agent's vault_wraps rows. Server's wrap (method server) never belongs to one.
     public const HOLDER_METHODS = ['passphrase', 'passphrase+prf', 'recovery', 'agent'];
     public const METHODS = [...self::HOLDER_METHODS, 'server'];
@@ -55,66 +55,23 @@ final class Wraps
         return $sk;
     }
 
-    /** The org wrap: crypto_box_seal(enc("orgwrap", principal_id, sk), org_pk). Raw bytes. */
+    /** The org wrap is an X-Wing envelope bound to the principal id. */
     public static function sealOrg(#[\SensitiveParameter] string $sk, int $principalId, string $orgPk): string
     {
-        if (strlen($sk) !== SODIUM_CRYPTO_BOX_SECRETKEYBYTES) {
+        if (strlen($sk) !== SODIUM_CRYPTO_KEM_SECRETKEYBYTES) {
             throw new CryptoException('orgwrap: bad secret key length');
         }
-        $plain = Encoding::enc('orgwrap', $principalId, $sk);
-        try {
-            return sodium_crypto_box_seal($plain, $orgPk);
-        } catch (\SodiumException) {
-            throw new CryptoException('orgwrap: bad org public key');
-        } finally {
-            sodium_memzero($plain);
-        }
+        return XWingEnvelope::seal($sk, $orgPk, 'orgwrap', $principalId);
     }
 
-    public static function openOrg(string $sealed, #[\SensitiveParameter] string $orgKeypair, int $principalId, string $expectedPk): string
+    public static function openOrg(string $sealed, #[\SensitiveParameter] string $orgSk, int $principalId, string $expectedPk): string
     {
-        $plain = self::sealOpen($sealed, $orgKeypair, 'orgwrap');
-        try {
-            $sk = self::field($plain, Encoding::enc('orgwrap', $principalId), SODIUM_CRYPTO_BOX_SECRETKEYBYTES, 'orgwrap');
-        } finally {
-            sodium_memzero($plain);
-        }
+        $sk = XWingEnvelope::open($sealed, $orgSk, 'orgwrap', $principalId);
         if (!self::publicKeyMatches($sk, $expectedPk)) {
             sodium_memzero($sk);
             throw new CryptoException('orgwrap: public key mismatch');
         }
         return $sk;
-    }
-
-    /**
-     * Opens a crypto_box_seal blob. Shared with Sealer.
-     * @internal
-     */
-    public static function sealOpen(string $sealed, #[\SensitiveParameter] string $keypair, string $label): string
-    {
-        try {
-            $plain = sodium_crypto_box_seal_open($sealed, $keypair);
-        } catch (\SodiumException) {
-            $plain = false;
-        }
-        if ($plain === false) {
-            throw new CryptoException($label.': cannot open');
-        }
-        return $plain;
-    }
-
-    /**
-     * Returns the last field of $plain when $plain is exactly $prefix . u32($len) . <$len bytes>,
-     * i.e. enc(...prefix fields, value) with a value of exactly $len bytes. Throws otherwise.
-     * @internal
-     */
-    public static function field(#[\SensitiveParameter] string $plain, string $prefix, int $len, string $label): string
-    {
-        $head = $prefix.pack('N', $len);
-        if (strlen($plain) !== strlen($head) + $len || !hash_equals($head, substr($plain, 0, strlen($head)))) {
-            throw new CryptoException($label.': field mismatch');
-        }
-        return substr($plain, strlen($head));
     }
 
     private static function ad(int $principalId, string $method, string $credentialId, int $wrapId): string
@@ -132,14 +89,9 @@ final class Wraps
         }
     }
 
-    /** The spec's post-unwrap check: sodium_crypto_box_publickey_from_secretkey(sk) equals the stored pk. */
+    /** Every unwrapped seed must reproduce the stored X-Wing public key. */
     private static function publicKeyMatches(#[\SensitiveParameter] string $sk, string $expectedPk): bool
     {
-        try {
-            return strlen($sk) === SODIUM_CRYPTO_BOX_SECRETKEYBYTES
-                && hash_equals($expectedPk, sodium_crypto_box_publickey_from_secretkey($sk));
-        } catch (\SodiumException) {
-            return false;
-        }
+        return KeyAlg::matches($sk, $expectedPk);
     }
 }

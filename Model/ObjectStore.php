@@ -17,7 +17,7 @@ use ValueError;
 // AD enc(type, crypto_v, id, owner_id, key_epoch). Writes run under the exclusive vault lock, decrypting
 // reads under the shared one, and all SQL inside goes through VaultDb (R13).
 //
-// $sk is the actor's 32-byte X25519 secret key. Callers fetch it (VaultSession::secretKey()) BEFORE calling
+// $sk is the actor's 32-byte X-Wing secret seed. Callers fetch it (VaultSession::secretKey()) BEFORE calling
 // here, never inside a lock (R18), and wipe their own copy (R12). Every authorisation or crypto failure on a
 // read is the one generic not_found, so "exists but not yours" looks like "no such object".
 //
@@ -38,7 +38,7 @@ class ObjectStore extends Base
     private const CAN_READ = [self::OWNER, self::EDIT, self::READ];
     private const CAN_EDIT = [self::OWNER, self::EDIT];
     private const OWNER_ONLY = [self::OWNER];
-    public const CRYPTO_V = 1;
+    public const CRYPTO_V = 2;
     public const LIST_LIMIT = 200;
     private const CHUNK = 500;
     private const TABLES = RecipientResolver::TABLES;

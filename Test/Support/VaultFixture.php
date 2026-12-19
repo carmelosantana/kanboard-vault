@@ -2,6 +2,7 @@
 
 use Kanboard\Core\Http\Request;
 use Kanboard\Plugin\Vault\Crypto\Kdf;
+use Kanboard\Plugin\Vault\Crypto\KeyAlg;
 use Kanboard\Plugin\Vault\Crypto\Wraps;
 use Kanboard\Plugin\Vault\Model\ArgonSlots;
 use Kanboard\Plugin\Vault\Model\CookieJar;
@@ -161,22 +162,21 @@ trait VaultFixture
         return $r === false ? null : $r;
     }
 
-    // A principal with a passphrase wrap at chosen KDF parameters, built by hand. Returns the keypair.
+    // A principal with a passphrase wrap at chosen KDF parameters, built by hand. Returns the seed.
     protected function principalWithWrap(int $userId, string $passphrase, int $ops, int $mem): string
     {
-        $keypair = sodium_crypto_box_keypair();
-        $sk = sodium_crypto_box_secretkey($keypair);
+        [$sk, $pk] = KeyAlg::generate();
         $salt = random_bytes(SODIUM_CRYPTO_PWHASH_SALTBYTES);
         $pdo = $this->pdo();
         $pdo->prepare('INSERT INTO vault_principals (user_id, kind, public_key, key_gen, state, created_at, live_user_id) VALUES (?, ?, ?, 1, ?, ?, ?)')
-            ->execute([$userId, 'human', base64_encode(sodium_crypto_box_publickey($keypair)), 'active', $this->now, $userId]);
-        $pdo->prepare("INSERT INTO vault_wraps (user_id, method, kdf_salt, kdf_ops, kdf_mem, status, key_gen, nonce, wrapped_sk, crypto_v, created_at) VALUES (?, 'passphrase', ?, ?, ?, 'active', 1, '', '', 1, ?)")
+            ->execute([$userId, 'human', base64_encode($pk), 'active', $this->now, $userId]);
+        $pdo->prepare("INSERT INTO vault_wraps (user_id, method, kdf_salt, kdf_ops, kdf_mem, status, key_gen, nonce, wrapped_sk, crypto_v, created_at) VALUES (?, 'passphrase', ?, ?, ?, 'active', 1, '', '', 2, ?)")
             ->execute([$userId, base64_encode($salt), $ops, $mem, $this->now]);
         $wrapId = (int) $pdo->lastInsertId();
         $kek = Kdf::kek(Kdf::argon2id($passphrase, $salt, $ops, $mem), 'passphrase');
         $w = Wraps::wrap($sk, $kek, $userId, 'passphrase', '', $wrapId);
         $pdo->prepare('UPDATE vault_wraps SET nonce = ?, wrapped_sk = ? WHERE id = ?')->execute([$w['nonce'], $w['wrapped_sk'], $wrapId]);
-        return $keypair;
+        return $sk;
     }
 
     // Asserts $fn throws a VaultException with exactly this code and message.

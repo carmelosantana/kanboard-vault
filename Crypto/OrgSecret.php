@@ -10,7 +10,7 @@ namespace Kanboard\Plugin\Vault\Crypto;
  */
 final class OrgSecret
 {
-    public const BYTES = SODIUM_CRYPTO_BOX_SECRETKEYBYTES;
+    public const BYTES = 32;
     private const DATA_CHARS = 52;
 
     public static function format(#[\SensitiveParameter] string $sk): string

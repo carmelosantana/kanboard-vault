@@ -190,7 +190,7 @@ class AgentVaultTest extends Base
         $agentGroup = $this->agentGroup($this->dave);
         [$ag, $ae] = $this->sharedEntry($this->alice, $this->aliceSk(), 'Alice shared');
         $oldSk = $this->agentSk($this->dave, $key);
-        $oldKeypair = sodium_crypto_box_keypair_from_secretkey_and_publickey($oldSk, sodium_crypto_box_publickey_from_secretkey($oldSk));
+        $oldKeypair = $oldSk;
         $before = ['own' => $this->epoch('entry', $own), 'agentGroup' => $this->epoch('group', $agentGroup), 'ag' => $this->epoch('group', $ag), 'ae' => $this->epoch('entry', $ae)];
         $this->pdo()->exec("INSERT INTO vault_rate (bucket, tokens, updated_at) VALUES ('agentkey:{$this->dave}:abc', 3, 1), ('agentread:{$this->dave}', 0, 1), ('agentkey:{$this->carol}:abc', 3, 1)");
         $genBefore = (int) $this->row('SELECT key_gen FROM vault_principals WHERE user_id = ?', [$this->dave])['key_gen'];
@@ -506,10 +506,10 @@ class AgentVaultTest extends Base
             $pdo->exec('CREATE TABLE settings ("option" TEXT PRIMARY KEY, value TEXT, changed_by INTEGER, changed_on INTEGER)');
             $sk = [];
             foreach ([1 => 'human', 2 => 'agent'] as $id => $kind) {
-                $kp = sodium_crypto_box_keypair();
+                [$sk, $pk] = \Kanboard\Plugin\Vault\Crypto\KeyAlg::generate();
                 $pdo->prepare('INSERT INTO vault_principals (user_id, kind, public_key, key_gen, state, created_at, live_user_id) VALUES (?, ?, ?, 1, ?, ?, ?)')
-                    ->execute([$id, $kind, base64_encode(sodium_crypto_box_publickey($kp)), 'active', $now, $id]);
-                $sk[$id] = sodium_crypto_box_secretkey($kp);
+                    ->execute([$id, $kind, base64_encode($pk), 'active', $now, $id]);
+                $sk[$id] = $sk;
             }
             $c = $this->fileContainer($path, $now);
             $g = (new ObjectStore($c, fn () => $now))->createGroup(1, null, ['name' => 'Shared']);

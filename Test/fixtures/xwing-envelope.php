@@ -4,6 +4,7 @@
 require_once __DIR__.'/../../Crypto/CryptoException.php';
 require_once __DIR__.'/../../Crypto/Encoding.php';
 require_once __DIR__.'/../../Crypto/Aead.php';
+require_once __DIR__.'/../../Crypto/PostQuantumRuntime.php';
 $envelopeFile = __DIR__.'/../../Crypto/XWingEnvelope.php';
 if (is_file($envelopeFile)) {
     require_once $envelopeFile;
@@ -40,7 +41,7 @@ function expectRejected(callable $open): void
 $pair = sodium_crypto_kem_keypair();
 $pk = sodium_crypto_kem_publickey($pair);
 $sk = sodium_crypto_kem_secretkey($pair);
-if (! KeyAlg::matches($sk, $pk) || KeyAlg::openKey($sk, $pk) !== $sk) {
+if (! KeyAlg::matches($sk, $pk)) {
     throw new RuntimeException('X-Wing principal key failed validation');
 }
 [$freshSk, $freshPk] = KeyAlg::generate();

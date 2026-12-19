@@ -3,6 +3,8 @@
 use Kanboard\Plugin\Vault\Crypto\CryptoException;
 use Kanboard\Plugin\Vault\Crypto\Encoding;
 use Kanboard\Plugin\Vault\Crypto\Kdf;
+use Kanboard\Plugin\Vault\Crypto\KeyAlg;
+use Kanboard\Plugin\Vault\Crypto\XWingEnvelope;
 use Kanboard\Plugin\Vault\Crypto\Wraps;
 use PHPUnit\Framework\TestCase;
 
@@ -17,9 +19,8 @@ class WrapsTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->keypair = sodium_crypto_box_keypair();
-        $this->sk = sodium_crypto_box_secretkey($this->keypair);
-        $this->pk = sodium_crypto_box_publickey($this->keypair);
+        [$this->sk, $this->pk] = KeyAlg::generate();
+        $this->keypair = $this->sk;
     }
 
     /** method => [credential_id, KEK] built the way the spec's KEK table says. */
@@ -44,7 +45,7 @@ class WrapsTest extends TestCase
             $this->assertSame(self::PID, $row['user_id'], $method);
             $this->assertSame($method, $row['method']);
             $this->assertSame($cred === '' ? null : $cred, $row['credential_id'], $method);
-            $this->assertSame(1, $row['crypto_v'], $method);
+            $this->assertSame(Wraps::CRYPTO_V, $row['crypto_v'], $method);
             $this->assertSame($this->sk, Wraps::unwrap($row, $kek, $this->pk), $method);
         }
     }
@@ -54,7 +55,7 @@ class WrapsTest extends TestCase
     {
         $kek = random_bytes(32);
         $row = Wraps::wrap($this->sk, $kek, self::PID, 'passphrase+prf', 'cred-1', self::WRAP_ID);
-        $ad = Encoding::enc('wrap', 1, self::PID, 'passphrase+prf', 'cred-1', self::WRAP_ID);
+        $ad = Encoding::enc('wrap', Wraps::CRYPTO_V, self::PID, 'passphrase+prf', 'cred-1', self::WRAP_ID);
         $plain = sodium_crypto_aead_xchacha20poly1305_ietf_decrypt(base64_decode($row['wrapped_sk']), $ad, base64_decode($row['nonce']), $kek);
         $this->assertSame($this->sk, $plain);
     }
@@ -71,7 +72,7 @@ class WrapsTest extends TestCase
     {
         $kek = random_bytes(32);
         $row = Wraps::wrap($this->sk, $kek, self::PID, 'passphrase', '', self::WRAP_ID);
-        $otherPk = sodium_crypto_box_publickey(sodium_crypto_box_keypair());
+        $otherPk = KeyAlg::generate()[1];
         try {
             Wraps::unwrap($row, $kek, $otherPk);
             $this->fail('pk mismatch accepted');
@@ -105,7 +106,7 @@ class WrapsTest extends TestCase
     {
         $kek = random_bytes(32);
         $row = Wraps::wrap($this->sk, $kek, self::PID, 'passphrase', '', self::WRAP_ID);
-        $row['crypto_v'] = 2;
+        $row['crypto_v'] = 1;
         $this->expectException(CryptoException::class);
         Wraps::unwrap($row, $kek, $this->pk);
     }
@@ -125,40 +126,40 @@ class WrapsTest extends TestCase
 
     public function testOrgRoundTrip(): void
     {
-        $org = sodium_crypto_box_keypair();
-        $sealed = Wraps::sealOrg($this->sk, self::PID, sodium_crypto_box_publickey($org));
+        [$org, $orgPk] = KeyAlg::generate();
+        $sealed = Wraps::sealOrg($this->sk, self::PID, $orgPk);
         $this->assertSame($this->sk, Wraps::openOrg($sealed, $org, self::PID, $this->pk));
     }
 
     // Pins the sealed plaintext to enc("orgwrap", principal_id, sk).
     public function testOrgPlaintextMatchesSpec(): void
     {
-        $org = sodium_crypto_box_keypair();
-        $sealed = Wraps::sealOrg($this->sk, self::PID, sodium_crypto_box_publickey($org));
-        $this->assertSame(Encoding::enc('orgwrap', self::PID, $this->sk), sodium_crypto_box_seal_open($sealed, $org));
+        [$org, $orgPk] = KeyAlg::generate();
+        $sealed = Wraps::sealOrg($this->sk, self::PID, $orgPk);
+        $this->assertSame($this->sk, XWingEnvelope::open($sealed, $org, 'orgwrap', self::PID));
     }
 
     // Kills skipping the principal check: user 5's org wrap cannot restore user 6.
     public function testOrgForeignPrincipalRejected(): void
     {
-        $org = sodium_crypto_box_keypair();
-        $sealed = Wraps::sealOrg($this->sk, self::PID, sodium_crypto_box_publickey($org));
+        [$org, $orgPk] = KeyAlg::generate();
+        $sealed = Wraps::sealOrg($this->sk, self::PID, $orgPk);
         $this->expectException(CryptoException::class);
         Wraps::openOrg($sealed, $org, self::PID + 1, $this->pk);
     }
 
     public function testOrgPublicKeyMismatchFails(): void
     {
-        $org = sodium_crypto_box_keypair();
-        $sealed = Wraps::sealOrg($this->sk, self::PID, sodium_crypto_box_publickey($org));
+        [$org, $orgPk] = KeyAlg::generate();
+        $sealed = Wraps::sealOrg($this->sk, self::PID, $orgPk);
         $this->expectException(CryptoException::class);
-        Wraps::openOrg($sealed, $org, self::PID, sodium_crypto_box_publickey(sodium_crypto_box_keypair()));
+        Wraps::openOrg($sealed, $org, self::PID, KeyAlg::generate()[1]);
     }
 
     public function testOrgWrongKeypairFails(): void
     {
-        $sealed = Wraps::sealOrg($this->sk, self::PID, sodium_crypto_box_publickey(sodium_crypto_box_keypair()));
+        $sealed = Wraps::sealOrg($this->sk, self::PID, KeyAlg::generate()[1]);
         $this->expectException(CryptoException::class);
-        Wraps::openOrg($sealed, sodium_crypto_box_keypair(), self::PID, $this->pk);
+        Wraps::openOrg($sealed, KeyAlg::generate()[0], self::PID, $this->pk);
     }
 }

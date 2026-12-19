@@ -69,7 +69,7 @@ final class XWingEnvelope
 
     private static function requireRuntime(): void
     {
-        if (! function_exists('sodium_crypto_kem_enc') || ! function_exists('sodium_crypto_kem_dec')) {
+        if (! PostQuantumRuntime::available()) {
             throw new CryptoException('xwing: unavailable');
         }
     }

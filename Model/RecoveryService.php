@@ -1,6 +1,7 @@
 <?php
 namespace Kanboard\Plugin\Vault\Model;
 
+use Kanboard\Plugin\Vault\Crypto\KeyAlg;
 use Closure;
 use Kanboard\Core\Base;
 use Kanboard\Plugin\Vault\Crypto\CryptoException;
@@ -247,9 +248,7 @@ class RecoveryService extends Base
     // and queues a rotation for each user that had one, so the old secret opens nothing written afterwards.
     public function orgKeygen(bool $replace = false): string
     {
-        $keypair = sodium_crypto_box_keypair();
-        $sk = sodium_crypto_box_secretkey($keypair);
-        $pk = sodium_crypto_box_publickey($keypair);
+        [$sk, $pk] = KeyAlg::generate();
         try {
             $this->lock()->exclusive(function () use ($pk, $replace): void {
                 $db = $this->vdb();
@@ -266,7 +265,6 @@ class RecoveryService extends Base
             return OrgSecret::format($sk);
         } finally {
             sodium_memzero($sk);
-            sodium_memzero($keypair);
         }
     }
 
@@ -291,7 +289,7 @@ class RecoveryService extends Base
                 throw new VaultException('recovery_failed');
             }
             $userId = (int) $user['id'];
-            $orgKeypair = sodium_crypto_box_keypair_from_secretkey_and_publickey($orgSk, $orgPk);
+            $orgKeypair = $orgSk;
             $this->principals()->validateNewPassphrase($userId, $newPassphrase);
             $slot = $this->slots->acquire($userId);
             if ($slot === null) {
@@ -550,7 +548,7 @@ class RecoveryService extends Base
             [$userId]
         );
         $pk = $row === null ? false : base64_decode((string) $row['public_key'], true);
-        if ($pk === false || strlen($pk) !== SODIUM_CRYPTO_BOX_PUBLICKEYBYTES) {
+        if ($pk === false || strlen($pk) !== SODIUM_CRYPTO_KEM_PUBLICKEYBYTES) {
             return null;
         }
         return [
@@ -570,7 +568,7 @@ class RecoveryService extends Base
     private static function keyMatches(#[\SensitiveParameter] string $sk, string $pk): bool
     {
         try {
-            return strlen($sk) === SODIUM_CRYPTO_BOX_SECRETKEYBYTES && hash_equals($pk, sodium_crypto_box_publickey_from_secretkey($sk));
+            return KeyAlg::matches($sk, $pk);
         } catch (SodiumException|ValueError) {
             return false;
         }
