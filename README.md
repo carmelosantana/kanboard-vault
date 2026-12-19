@@ -470,6 +470,9 @@ node --test Vault/Test/js                           # the browser code, zero dep
 `run-realdb-tests.sh` starts the database in a throwaway container on an internal Docker network (no route out),
 mounts only what the suite needs, and removes everything afterwards.
 
+`Test/e2e/mcp.sh` calls both MCP tools over HTTP on a throwaway container and searches every reply, the database and
+the debug log for the secrets it planted. Its header lists what it needs.
+
 ### The KeePassXC gate (CI)
 
 `.github/workflows/kdbx-gate.yml` runs `Test/kdbx-gate/run.sh`. It makes KDBX files with `keepassxc-cli`, imports
