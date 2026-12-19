@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.0 — Unreleased
+## 1.4.0 — 2026-12-19
 
 - Two read-only MCP tools for McpServer 0.7.0 or later. `vault_access` shows a caller their own vault status and their
   own agents with the hourly read cap. `vault_health` shows app administrators the deployment checks, the security policy,
