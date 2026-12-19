@@ -16,8 +16,6 @@ object encryption. It requires PHP 8.6 with libsodium 1.0.22 or later. On unsupp
 its routes and shows an inline warning. See [the research note](docs/post-quantum-research.md) for the limits of
 this protection.
 
-> Status: the post-quantum 2.0.0 cutover is not released yet.
-
 ## Requirements
 
 - Kanboard `>=1.2.47` and PHP `>=8.6` linked with libsodium `>=1.0.22`.

@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.0 — unreleased
+## 2.0.0 — 2026-12-19
 
 - Replace X25519 recipient seals with X-Wing (ML-KEM-768 + X25519) KEM envelopes for entries, groups, org recovery, Server access and share labels. PHP 8.6 with libsodium 1.0.22 or later is required.
 - Use a one-time client export and import for existing data. Vault has no in-place cryptographic migration; sharing grants must be recreated after import.
