@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Replaying an upgrade preserves principal links and skips completed table rebuilds and constraint changes.
+
 ## 1.3.1 - 2026-12-11
 
 - Nine controls marked hidden (Rename, Share, Delete group, More, Edit and others) were visible with Harbor.

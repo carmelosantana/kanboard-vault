@@ -219,6 +219,11 @@ function version_1($pdo)
 // SQLite can't alter a foreign key, so the three tables are rebuilt, keeping AUTOINCREMENT counters.
 function version_2($pdo)
 {
+    // Kanboard commits these changes together. Never replay a rebuild against a later schema.
+    if (has_column($pdo, 'vault_principals', 'live_user_id')) {
+        return;
+    }
+
     $pdo->exec('ALTER TABLE vault_meta ADD COLUMN org_pk TEXT');
     $pdo->exec('ALTER TABLE vault_meta ADD COLUMN last_purge_at INTEGER');
 
@@ -271,6 +276,10 @@ function version_2($pdo)
 // with its rows, ids and AUTOINCREMENT counter.
 function version_3($pdo)
 {
+    if (has_column($pdo, 'vault_rotations', 'sweep_id')) {
+        return;
+    }
+
     $seq = $pdo->query("SELECT seq FROM sqlite_sequence WHERE name = 'vault_audit'")->fetchColumn();
     $pdo->exec("CREATE TABLE vault_audit_v3 (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -307,6 +316,10 @@ function version_3($pdo)
 // must store exactly it; vault_shares carries crypto_v = 1 like every encrypted row (its AD binds the same 1).
 function version_4($pdo)
 {
+    if (has_column($pdo, 'vault_shares', 'crypto_v')) {
+        return;
+    }
+
     $pdo->exec('ALTER TABLE vault_share_reservations ADD COLUMN share_expires_at INTEGER NOT NULL DEFAULT 0');
     $pdo->exec('ALTER TABLE vault_shares ADD COLUMN crypto_v INTEGER NOT NULL DEFAULT 1');
 }
@@ -326,6 +339,10 @@ function version_4($pdo)
 // nothing is deleted silently. RENAME (SQLite >= 3.26) rewrites the other tables' REFERENCES to the final names.
 function version_5($pdo)
 {
+    if (has_column($pdo, 'vault_audit', 'key_epoch')) {
+        return;
+    }
+
     $pdo->exec("ALTER TABLE vault_meta ADD COLUMN server_provider TEXT CHECK (server_provider IN ('file', 'migrating', 'joist'))");
     $pdo->exec('ALTER TABLE vault_meta ADD COLUMN server_wrap_id INTEGER NOT NULL DEFAULT 0');
     $pdo->exec('ALTER TABLE vault_meta ADD COLUMN server_wrap_nonce TEXT');
@@ -488,6 +505,10 @@ function version_6($pdo)
 
 function version_7($pdo)
 {
+    if (has_column($pdo, 'vault_entries', 'server_created')) {
+        return;
+    }
+
     $pdo->exec('ALTER TABLE vault_entries ADD COLUMN server_created INTEGER NOT NULL DEFAULT 0');
 }
 
@@ -516,4 +537,15 @@ function restore_sequence($pdo, string $table, $seq): void
     if ((int) $count->fetchColumn() === 0) {
         $pdo->prepare('INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)')->execute([$table, (int) $seq]);
     }
+}
+
+function has_column($pdo, string $table, string $column): bool
+{
+    foreach ($pdo->query('PRAGMA table_info('.$table.')')->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+        if ($row['name'] === $column) {
+            return true;
+        }
+    }
+
+    return false;
 }
