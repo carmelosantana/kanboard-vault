@@ -176,6 +176,23 @@ Refusals come back as `{ok: false, reason}`: `not_agent`, `bad_vault_key`, `rate
 `agents_unavailable`, `payload_invalid`, `payload_too_large`, or `error` for an unexpected failure (logged by class
 only).
 
+## MCP tools
+
+With **McpServer** 0.7.0 or later, an MCP client gets two read-only tools. Read-only tokens may call both. Vault works the
+same without McpServer.
+
+| Tool | Actions | Who |
+|---|---|---|
+| `vault_access` | `status`: no vault, a person's vault or an agent's vault. `agents`: your own agents, their vault access and hourly read cap. | Any signed-in user, for themselves |
+| `vault_health` (on `/mcp/admin`) | `checks`, `policy`, `at_risk`, `orphans`, `integrity`: what Settings → Vault shows, with entries by id. | App administrators |
+
+No MCP tool reveals, stores or lists a secret, an entry title, a username, a URL, a key or a file path, whatever the token
+or the approval. An agent that needs a secret uses the JSON-RPC API above with its own vault key, or a plugin reads an entry
+shared with Server. A person adds new secrets in Vault. [docs/security.md](docs/security.md#mcp) has the reasons.
+
+The HTTPS and proxy checks describe the MCP request itself, so they can differ from what Settings → Vault shows in a
+browser. Lists return at most 50 rows; pass `next_offset` as `offset` for the next page.
+
 ## Server sharing
 
 Server sharing lets a Kanboard plugin read a secret with nobody unlocked: a nightly scan, a mail poll, a sync job.

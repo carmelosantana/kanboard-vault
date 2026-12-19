@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 — Unreleased
 
+- Two read-only MCP tools for McpServer 0.7.0 or later. `vault_access` shows a caller their own vault status and their
+  own agents with the hourly read cap. `vault_health` shows app administrators the deployment checks, the security policy,
+  entries at risk, orphaned entries and integrity faults, with entries by id only.
+- No MCP tool reveals, stores or lists a secret, an entry title or a key. docs/security.md has the rule and the reasons.
 - Replaying an upgrade preserves principal links and skips completed table rebuilds and constraint changes.
 - The "sodium is missing" notice names the package for the PHP Kanboard runs on (php85-sodium on v1.2.58), not php84-sodium. The README's Docker example takes the PHP version from the image.
 

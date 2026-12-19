@@ -107,6 +107,29 @@ Vault keeps no version history for Server writes. Version history is planned for
 records the new version. The old version is the recorded version minus one. Audit rows contain no titles or
 credential values.
 
+### MCP
+
+**No MCP tool reveals, stores or lists a secret, in any profile, with any token scope or approval.** The two tools Vault
+offers through McpServer (`vault_access` and `vault_health`) read metadata only: ids, states, caps, policy settings and
+fixed sentences. They return no entry title, username, URL, group name, key, ciphertext or file path, and they leave out the
+trusted proxy addresses. They write nothing, audit rows included.
+
+| Threat | Why MCP would make it worse |
+|---|---|
+| **Prompt injection** | The same client reads text other people wrote and can write to places others read. One injected line could ask for a secret and post it. |
+| **Transcripts** | A tool result is kept in client transcripts, provider logs, summaries and memory files. Vault can't wipe or revoke those copies. |
+| **A stolen client config** | The MCP token and the vault key would sit in one file. Today a stolen MCP token opens nothing in Vault. |
+| **Secrets as arguments** | A tool that stores a secret puts the value in the transcript before the server sees it. |
+| **Approval prompts** | An approval limits who starts a reveal, not where the value goes next. |
+
+An MCP request can't open a vault either. It carries no unlocked browser session, and its token is not the API token that the
+agent API requires, so the four agent methods answer `not_agent` even with a valid vault key. Vault's handlers never
+call the code that decrypts or writes, and a test scans them for it. Other plugins keep the same rule: no MCP tool may
+set or change a `vault://` reference, or the host that receives its secret.
+
+A stolen admin token does learn which deployment checks fail and which entry ids are at risk, as an admin's browser
+session does.
+
 ### Metadata leakage
 
 These are stored in plaintext, by design:

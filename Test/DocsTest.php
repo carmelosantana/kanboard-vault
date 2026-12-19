@@ -46,6 +46,19 @@ class DocsTest extends Base
         $this->assertStringContainsString('Both migrations run automatically on upgrade.', $release);
     }
 
+    // The MCP rule stays written down, and the README names every action. Kills: the rule softened or dropped; an action
+    // added to mcp-tools.json without a README entry.
+    public function testDocsStateTheMcpRule(): void
+    {
+        $this->assertStringContainsString('**No MCP tool reveals, stores or lists a secret, in any profile, with any token scope or approval.**', self::section(self::doc('docs/security.md'), '### MCP'));
+        $readme = self::section(self::doc('README.md'), '## MCP tools');
+        foreach (json_decode(self::doc('mcp-tools.json'), true, flags: JSON_THROW_ON_ERROR)['tools'] as $tool) {
+            foreach ([$tool['name'], ...array_column($tool['actions'], 'name')] as $name) {
+                $this->assertStringContainsString('`'.$name.'`', $readme, $name);
+            }
+        }
+    }
+
     public function testReadmeDocumentsServerSharing(): void
     {
         $server = self::section(self::doc('README.md'), '## Server sharing');
