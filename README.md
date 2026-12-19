@@ -11,6 +11,11 @@ passphrase (and hardware key, if they enrolled one). The one exception is an ent
 and only when the backup also holds the Server key file ([Server sharing](#server-sharing)). The server decrypts
 in memory while it serves an unlocked user, so Vault does not defend against a compromised server. [docs/security.md](docs/security.md) has the threat model.
 
+**Post-quantum status:** Vault's 256-bit symmetric encryption remains a suitable choice, but its X25519 recipient
+key seals are vulnerable to a future cryptographically relevant quantum computer. A copied database could then be
+decrypted without a passphrase. Vault shows this limitation inline and in deployment checks; upgrading PHP alone
+does not migrate its key format. See [the research and migration plan](docs/post-quantum-research.md).
+
 > Status: v1.0.0 is not released yet.
 
 ## Requirements

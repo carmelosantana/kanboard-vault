@@ -282,6 +282,30 @@ class ObjectStoreTest extends Base
             ->execute([base64_encode(Sealer::sealDek($dek, $type, $id, $epoch, $principal, sodium_crypto_box_publickey_from_secretkey($sk))), $epoch, $type, $id, $principal]);
     }
 
+    // A copied backup can be altered before restore. Exercise the complete model read path for each cryptographic
+    // component, not just the cipher helpers: no modified bytes may yield a secret or a distinguishable detail.
+    public function testTamperedStoredCiphertextAndRecipientSealFailClosed(): void
+    {
+        $group = $this->aliceGroup();
+        $id = $this->store()->createEntry($this->alice, $group, ['title' => 'safe', 'password' => 'vault-secret']);
+        $this->assertSame('vault-secret', $this->store()->readField($this->alice, $id, 'password', $this->aliceSk));
+
+        foreach ([['vault_entries', 'nonce'], ['vault_entries', 'ciphertext'], ['vault_keys', 'sealed_dek']] as [$table, $column]) {
+            $where = $table === 'vault_entries' ? 'id = ?' : "object_type = 'entry' AND object_id = ? AND principal_id = {$this->alice}";
+            $original = $this->row("SELECT $column FROM $table WHERE $where", [$id])[$column];
+            $bytes = base64_decode($original, true);
+            $this->assertNotFalse($bytes);
+            $bytes[0] = chr(ord($bytes[0]) ^ 1);
+            $this->pdo()->prepare("UPDATE $table SET $column = ? WHERE $where")->execute([base64_encode($bytes), $id]);
+            try {
+                $this->assertVaultError('not_found', fn () => $this->store()->readField($this->alice, $id, 'password', $this->aliceSk));
+            } finally {
+                $this->pdo()->prepare("UPDATE $table SET $column = ? WHERE $where")->execute([$original, $id]);
+            }
+            $this->assertSame('vault-secret', $this->store()->readField($this->alice, $id, 'password', $this->aliceSk));
+        }
+    }
+
     // Entry 2's key row is re-sealed to hold entry 1's DEK, so only the AD stands between a copied ciphertext
     // and a successful read. Kills: dropping entry_id, owner_id or key_epoch from the AD (each case alone).
     public function testAdBinding(): void

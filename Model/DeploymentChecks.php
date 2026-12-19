@@ -3,6 +3,7 @@ namespace Kanboard\Plugin\Vault\Model;
 
 use Kanboard\Core\Base;
 use Kanboard\Core\Http\Request;
+use Kanboard\Plugin\Vault\Crypto\PostQuantumRuntime;
 
 // The deployment checks on the admin page (spec: Threat model → Deployment preconditions, Throttling → Client IP).
 // run() answers one {ok, message} per check, in this order:
@@ -17,6 +18,7 @@ use Kanboard\Core\Http\Request;
 //                        client would share one rate-limit bucket); IPv4-mapped CIDRs match nothing (T4 minor);
 //                        behind a trusted proxy, Kanboard's own TRUSTED_PROXY_HEADERS should be set.
 //   sodium               ext-sodium with Argon2id.
+//   post_quantum         PHP/libsodium KEM support and Vault's current X25519 key format.
 //   lock_dir             the Argon2 slot directory (DATA_DIR/vault) is no looser than 0700 (T4 minor).
 //   server_sharing       Server sharing on or off (informational, never a warning).
 //   key_provider         the Server key file (VAULT_SERVER_KEY_FILE) is outside DATA_DIR, so a backup of the data
@@ -52,6 +54,7 @@ class DeploymentChecks extends Base
             'plugin_dir_writable' => $this->pluginDir(),
             'proxy_headers' => $this->proxyHeaders($r, $cidrs),
             'sodium' => $this->sodium(),
+            'post_quantum' => $this->postQuantum(),
             'lock_dir' => $this->lockDir(),
             'server_sharing' => $this->serverSharing(),
             'key_provider' => $this->keyProvider(),
@@ -160,6 +163,14 @@ class DeploymentChecks extends Base
     {
         $present = (bool) ($this->env['sodium'] ?? function_exists('sodium_crypto_pwhash'));
         return $present ? self::ok(t('ext-sodium with Argon2id is available.')) : self::warn(t('ext-sodium with Argon2id is missing. Vault can\'t run without it.'));
+    }
+
+    private function postQuantum(): array
+    {
+        $available = (bool) ($this->env['post_quantum_runtime'] ?? PostQuantumRuntime::available());
+        return $available
+            ? self::warn(t('Vault currently seals recipient keys with X25519. This format is not post-quantum protected even though the server supports a post-quantum KEM.'))
+            : self::warn(t('Post-quantum key encapsulation is unavailable: this server needs PHP 8.6 with libsodium 1.0.22 or later. Vault currently seals recipient keys with X25519.'));
     }
 
     private function lockDir(): array

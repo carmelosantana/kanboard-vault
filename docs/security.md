@@ -131,6 +131,17 @@ The guarantees above assume HTTPS; `PLUGIN_INSTALLER` off and a plugin directory
 correctly configured trusted proxies; and ext-sodium. The settings page checks each one. The README explains the
 proxy and Cloudflare Tunnel set-up.
 
+### Post-quantum status
+
+Vault does not yet provide post-quantum confidentiality for stored entries. Its recipient key seals use X25519;
+someone who copies a database now could attack those seals if a future quantum computer can recover X25519 private
+keys. The passphrase and hardware key protect the private-key wraps against today's attacks, but do not prevent that
+future attack on public-key seals. XChaCha20-Poly1305 with a random 256-bit object key remains appropriate when that
+key is established securely. Changing the payload cipher or installing a newer PHP runtime alone cannot repair old
+seals or previously copied backups. The [research note](post-quantum-research.md) records current primary sources and
+a migration design. Vault shows an inline warning on its pages and a deployment warning until the key format is
+migrated.
+
 ## Crypto design, in brief
 
 Everything uses libsodium (ext-sodium) on the server, and WebCrypto plus vendored code in the browser.

@@ -385,3 +385,11 @@
 :is([class^="vault-"], [class*=" vault-"]) [hidden] {
     display: none !important;
 }
+.vault-crypto-warning {
+    margin: .5rem 0;
+    padding: .35rem .6rem;
+    border-left: 3px solid #b78324;
+    color: #765517;
+    font-size: .85rem;
+    line-height: 1.35;
+}

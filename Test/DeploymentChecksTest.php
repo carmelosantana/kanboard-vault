@@ -14,6 +14,17 @@ class DeploymentChecksTest extends Base
 {
     use ServerFixture;
 
+    public function testPostQuantumCheckDoesNotMistakeRuntimeSupportForProtectedVaultData(): void
+    {
+        $missing = $this->checks(['post_quantum_runtime' => false])->run($this->req(['HTTPS' => 'on', 'REMOTE_ADDR' => '203.0.113.9']));
+        $this->assertFalse($missing['post_quantum']['ok']);
+        $this->assertStringContainsString('PHP 8.6', $missing['post_quantum']['message']);
+
+        $capable = $this->checks(['post_quantum_runtime' => true])->run($this->req(['HTTPS' => 'on', 'REMOTE_ADDR' => '203.0.113.9']));
+        $this->assertFalse($capable['post_quantum']['ok']);
+        $this->assertStringContainsString('X25519', $capable['post_quantum']['message']);
+    }
+
     private string $tmp;
 
     protected function setUp(): void
@@ -132,7 +143,9 @@ class DeploymentChecksTest extends Base
     public function testEveryCheckReportsWithoutPaths(): void
     {
         $good = $this->checks()->run($this->req(['REMOTE_ADDR' => '203.0.113.9', 'HTTPS' => 'on']));
-        $this->assertSame(['https', 'plugin_installer', 'plugin_dir_writable', 'proxy_headers', 'sodium', 'lock_dir', 'server_sharing', 'key_provider', 'entries_at_risk'], array_keys($good));
+        $this->assertSame(['https', 'plugin_installer', 'plugin_dir_writable', 'proxy_headers', 'sodium', 'post_quantum', 'lock_dir', 'server_sharing', 'key_provider', 'entries_at_risk'], array_keys($good));
+        $this->assertFalse($good['post_quantum']['ok'], 'the current key format remains quantum vulnerable');
+        unset($good['post_quantum']);
         foreach ($good as $key => $c) {
             $this->assertSame(['ok', 'message'], array_keys($c), $key);
             $this->assertTrue($c['ok'], "$key passes");

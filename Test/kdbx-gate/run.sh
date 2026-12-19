@@ -11,13 +11,16 @@
 #   4. verify.py opens the export with pykeepass and keepassxc-cli (ls, show, export), inside the gate container, and
 #      compares every group and entry, field for field.
 # Run from anywhere: bash Vault/Test/kdbx-gate/run.sh
-# Env: CHROME (default /usr/bin/google-chrome); KB_DOCKERFILE (default ../testing/Dockerfile.sodium next to this
-# Vault checkout, as in the plugins harness); KDBX_GATE_KEEP=1 keeps the work folder (it holds the export and its
+# Env: CHROME (default /usr/bin/google-chrome); KB_DOCKERFILE (default the plugins harness Dockerfile.sodium);
+# KDBX_GATE_KEEP=1 keeps the work folder (it holds the export and its
 # password: test data only).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 vault=$(cd "$here/../.." && pwd)
 dockerfile=${KB_DOCKERFILE:-$(cd "$vault/.." && pwd)/testing/Dockerfile.sodium}
+if [ -z "${KB_DOCKERFILE:-}" ] && [ ! -f "$dockerfile" ]; then
+  dockerfile="$(cd "$vault/.." && pwd)/harness/testing/Dockerfile.sodium"
+fi
 work=$(mktemp -d)
 chmod 0755 "$work"
 name="vault-kdbx-gate-$$-$RANDOM"
@@ -65,9 +68,9 @@ echo '== 2. throwaway Kanboard'
 docker build -q -t "$kb_image" - < "$dockerfile" >/dev/null
 docker create --name "$name" -p 127.0.0.1::80 -e VAULT_DEV_INSECURE_LOCALHOST=1 "$kb_image" >/dev/null
 # php-fpm passes only whitelisted variables (clear_env): the image's list plus the Vault dev opt-in.
-docker run --rm --entrypoint cat "$kb_image" /etc/php84/php-fpm.d/env.conf > "$work/env.conf"
+docker run --rm --entrypoint cat "$kb_image" /etc/php/php-fpm.d/env.conf > "$work/env.conf"
 printf '\nenv[VAULT_DEV_INSECURE_LOCALHOST] = $VAULT_DEV_INSECURE_LOCALHOST\n' >> "$work/env.conf"
-docker cp "$work/env.conf" "$name:/etc/php84/php-fpm.d/env.conf"
+docker cp "$work/env.conf" "$name:/etc/php/php-fpm.d/env.conf"
 tar -C "$vault/.." --exclude="$(basename "$vault")/.git" -cf - "$(basename "$vault")" \
   | docker cp - "$name:/var/www/app/plugins/"
 docker start "$name" >/dev/null
