@@ -1,7 +1,7 @@
 {
     "name": "Vault",
     "description": "Encrypted password store for Kanboard: per-user keys behind a separate vault passphrase, shared groups, agent access, one-time share links and KeePassXC import/export.",
-    "version": "1.3.1",
+    "version": "1.4.0",
     "author": "Carmelo Santana",
     "homepage": "https://github.com/carmelosantana/kanboard-vault",
     "license": "MIT",
@@ -10,6 +10,7 @@
     "requires": [],
     "recommends": [
         { "plugin": "Agents", "min_version": "0.3.2", "reason": "creates the agent users that Vault lets read granted entries through the API" },
-        { "plugin": "Harbor", "min_version": "2.3.0", "reason": "the shared admin settings layout; Vault's settings work with core styles without it" }
+        { "plugin": "Harbor", "min_version": "2.3.0", "reason": "the shared admin settings layout; Vault's settings work with core styles without it" },
+        { "plugin": "McpServer", "min_version": "0.7.0", "reason": "lets agents check Vault access and health; secrets are never available over MCP" }
     ]
 }
