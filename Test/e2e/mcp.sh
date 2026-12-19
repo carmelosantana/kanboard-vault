@@ -1,17 +1,25 @@
 #!/usr/bin/env bash
-# KB_IMAGE=<local Kanboard image with sodium> bash Test/e2e/mcp.sh /path/to/McpServer /path/to/Agents
+# bash Test/e2e/mcp.sh /path/to/McpServer /path/to/Agents
 # Calls both Vault MCP tools over HTTP on a throwaway container, with this checkout and unpacked McpServer 0.7.0 or later and
 # Agents mounted read-only, then searches every reply, the database and the logs for the secrets it planted.
-# Needs the suite's testing/entrypoint-dev.sh, Docker and Node 20+. Set PLUGINS to the suite root if this checkout is not
-# directly inside it. PORT picks the loopback port, SUBNET (for example 10.213.91.0/24) a private network for when
-# Docker's address pools are full.
+# Needs a Kanboard source checkout (KB_SOURCE), Docker and Node 20+. PORT picks the loopback port;
+# SUBNET (for example 10.213.91.0/24) picks a private network when Docker's address pools are full.
 set -euo pipefail
 mcp=$(cd "${1:?Pass the McpServer directory}" && pwd)
 agents=$(cd "${2:?Pass the Agents directory}" && pwd)
 cd "$(dirname "$0")/../.."
+vault=$PWD
+kb_source=${KB_SOURCE:-$(cd "$vault/.." && pwd)/testing/kanboard-src}
+[ -f "$kb_source/index.php" ] || { echo "No Kanboard source at $kb_source (set KB_SOURCE)" >&2; exit 1; }
+kb_image=${KB_IMAGE:-vault-pq-web:local}
+docker build -q -t "$kb_image" -f "$vault/Test/post-quantum/Dockerfile.web" "$kb_source" >/dev/null
 name=vault-mcp-e2e-$$
 work=$(mktemp -d)
 cleanup() {
+    if [[ "${MCP_KEEP:-}" = 1 ]]; then
+        echo "kept: $name $work" >&2
+        return
+    fi
     docker rm -fv "$name" >/dev/null 2>&1 || true
     docker volume rm "$name" >/dev/null 2>&1 || true
     docker network rm "$name" >/dev/null 2>&1 || true
@@ -50,18 +58,17 @@ cat >"$work/VaultRogue/mcp-tools.json" <<'JSON'
 JSON
 chmod -R a+rX "$work"
 # Debug logging (to the container log), so the search for leaked secrets sees the most Kanboard ever logs.
-docker run --pull=never -d --name "$name" "${network[@]}" -p "127.0.0.1:$port:80" -e DEBUG=true \
+docker run --pull=never -d --name "$name" "${network[@]}" -p "127.0.0.1:$port:8000" -e DEBUG=true \
     -v "$name:/var/www/app/data" --tmpfs /var/www/app/plugins:mode=0777 --tmpfs /srv/vault-server:uid=100,gid=101,mode=0700 \
     -v "$mcp:/var/www/app/plugins/McpServer:ro" \
     -v "$agents:/var/www/app/plugins/Agents:ro" \
     -v "$PWD:/var/www/app/plugins/Vault:ro" \
     -v "$work/VaultRogue:/var/www/app/plugins/VaultRogue:ro" \
-    -v "${PLUGINS:-$(dirname "$PWD")}/testing/entrypoint-dev.sh:/tmp/vault-entry.sh:ro" \
-    --entrypoint /bin/bash "${KB_IMAGE:?Choose a local Kanboard image}" /tmp/vault-entry.sh >/dev/null
+    "$kb_image" >/dev/null
 curl -fsS --retry 30 --retry-delay 1 --retry-connrefused --retry-all-errors "http://127.0.0.1:$port/mcp/health"
 echo
 # The Server key lives outside the data directory, as the README asks. Kanboard reads data/config.php too.
-docker exec -u nginx "$name" sh -c "echo \"<?php define('VAULT_SERVER_KEY_FILE', '/srv/vault-server/server.key');\" > /var/www/app/data/config.php"
+docker exec -u nginx "$name" sh -c "echo \"<?php define('VAULT_SERVER_KEY_FILE', '/srv/vault-server/server.key'); define('ENABLE_URL_REWRITE', true);\" > /var/www/app/data/config.php"
 umask 077
 docker exec -i -u nginx "$name" php >"$work/fixture.json" 2>"$work/seed.log" <<'PHP' || { tail -20 "$work/seed.log" >&2; exit 1; }
 <?php

@@ -1,13 +1,38 @@
-# Runs this plugin's PHPUnit suite against Kanboard v1.2.58 on every PR and push to main.
-# Managed from carmelosantana/kanboard-plugin-ci (templates/workflows/); update it with
-# scripts/sync-workflows.sh there rather than by hand.
+# Run Vault's full suite with its required X-Wing PHP 8.6 runtime.
 name: test
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_call:
 permissions:
   contents: read
 jobs:
-  test:
-    uses: carmelosantana/kanboard-plugin-ci/.github/workflows/plugin-test.yml@5e15a6d289b2a5bc8055e173042e35e3696ee7f7 # harness 2026-12-18
+  phpunit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          path: Vault
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: kanboard/kanboard
+          ref: 9879571e13a6fb141515505d5961b174fa51cd39 # 1.2.58
+          path: kanboard
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: '8.6'
+          coverage: none
+          tools: composer:2.11.4@sha256:564e8ef1c09f08d3e3244b652e61379ee5153a8ea014debce0490ac9f81ec8de, phpunit:11.5.58
+      - name: Install Kanboard test dependencies
+        run: composer install -d kanboard --no-interaction --no-progress --prefer-dist
+      - name: PHPUnit on X-Wing runtime
+        env:
+          KB_SOURCE: ${{ github.workspace }}/kanboard
+          PHPUNIT_PHAR: ${{ runner.temp }}/vault-phpunit.phar
+        run: |
+          cp "$(readlink -f "$(command -v phpunit)")" "$PHPUNIT_PHAR"
+          bash Vault/Test/post-quantum/run-unit.sh

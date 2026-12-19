@@ -8,7 +8,7 @@ class SodiumGateTest extends Base
 {
     public function testIsSupportedTracksSodiumPwhash(): void
     {
-        $this->assertSame(function_exists('sodium_crypto_pwhash'), (new Plugin($this->container))->isSupported());
+        $this->assertSame(\Kanboard\Plugin\Vault\Crypto\PostQuantumRuntime::available(), (new Plugin($this->container))->isSupported());
     }
 
     public function testWithoutSodiumOnlyTheNoticeIsRegistered(): void
@@ -62,27 +62,25 @@ class SodiumGateTest extends Base
         $this->assertSame($this->container['vaultNotifier'], \Kanboard\Plugin\Vault\Model\Notifier::of($this->container));
     }
 
-    public function testNoticeRendersForAdminsOnly(): void
+    public function testNoticeRendersForAllUsers(): void
     {
         $src = file_get_contents(__DIR__.'/../Template/layout/sodium_notice.php');
-        $this->assertStringContainsString('$this->user->isAdmin()', $src);
-        $this->assertStringContainsString('sodium', $src);
+        $this->assertStringContainsString('vault-crypto-warning', $src);
+        $this->assertStringContainsString('X-Wing', $src);
         $this->assertStringNotContainsString('<script', $src);
     }
 
-    // The notice names the sodium package for the PHP it runs on: v1.2.58 ships PHP 8.5, so a fixed php84-sodium is wrong.
-    public function testNoticeNamesThePackageForTheRunningPhp(): void
+    public function testNoticeNamesTheRequiredPostQuantumRuntime(): void
     {
         $src = file_get_contents(__DIR__.'/../Template/layout/sodium_notice.php');
-        $this->assertDoesNotMatchRegularExpression('/php8\d-sodium/', $src);
-        $this->assertStringContainsString('PHP_MAJOR_VERSION', $src);
-        $this->assertStringContainsString('PHP_MINOR_VERSION', $src);
+        $this->assertStringContainsString('PHP 8.6', $src);
+        $this->assertStringContainsString('libsodium 1.0.22', $src);
     }
 
-    public function testReadmeDockerExampleTakesThePhpVersionFromTheImage(): void
+    public function testReadmeStatesTheRequiredPostQuantumRuntime(): void
     {
         $readme = file_get_contents(__DIR__.'/../README.md');
-        $this->assertStringNotContainsString('php84', $readme);
-        $this->assertStringContainsString('PHP_MAJOR_VERSION', $readme);
+        $this->assertStringContainsString('PHP `>=8.6`', $readme);
+        $this->assertStringContainsString('libsodium `>=1.0.22`', $readme);
     }
 }

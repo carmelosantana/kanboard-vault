@@ -32,9 +32,9 @@ class ShareConcurrencyTest extends Base
         // The settings table VaultSettings reads (the reveal limit); the users row the share's FK names.
         $pdo->exec('CREATE TABLE settings ("option" TEXT PRIMARY KEY, value TEXT, changed_by INTEGER, changed_on INTEGER)');
         $pdo->prepare("INSERT INTO users (id, username, is_active) VALUES (?, 'alice', 1)")->execute([self::CREATOR]);
-        $kp = sodium_crypto_box_keypair();
+        [$sk, $pk] = \Kanboard\Plugin\Vault\Crypto\KeyAlg::generate();
         $pdo->prepare("INSERT INTO vault_principals (user_id, kind, public_key, key_gen, state, created_at, live_user_id) VALUES (?, 'human', ?, 1, 'active', ?, ?)")
-            ->execute([self::CREATOR, base64_encode(sodium_crypto_box_publickey($kp)), self::NOW, self::CREATOR]);
+            ->execute([self::CREATOR, base64_encode($pk), self::NOW, self::CREATOR]);
     }
 
     protected function tearDown(): void

@@ -78,7 +78,8 @@ for (const who of ['admin', 'adminRead']) {
     const health = (action, args = {}) => ok(ADMIN, who, 'vault_health', {action, ...args});
     const checks = await health('checks');
     assert.equal(checks.server_sharing, true);
-    assert.equal(checks.checks.length, 9);
+    assert.equal(checks.checks.length, 10);
+    assert.equal(checks.checks.find(c => c.name === 'post_quantum').ok, true);
     assert.equal(checks.checks.find(c => c.name === 'https').ok, false);
     const policy = await health('policy');
     assert.equal(policy.recovery_policy, 'none');

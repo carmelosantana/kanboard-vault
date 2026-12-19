@@ -85,9 +85,9 @@ class AgentRosterTest extends Base
     // A human principal inserted by hand, as an enrolment before this fix (or before adoption) would have left it.
     private function humanPrincipal(int $userId): void
     {
-        $kp = sodium_crypto_box_keypair();
+        [$sk, $pk] = \Kanboard\Plugin\Vault\Crypto\KeyAlg::generate();
         $this->pdo()->prepare("INSERT INTO vault_principals (user_id, kind, public_key, key_gen, state, created_at, live_user_id) VALUES (?, 'human', ?, 1, 'active', ?, ?)")
-            ->execute([$userId, base64_encode(sodium_crypto_box_publickey($kp)), $this->now, $userId]);
+            ->execute([$userId, base64_encode($pk), $this->now, $userId]);
     }
 
     // An adopted agent may have a usable password and log in to the web UI; it still can't make itself a human

@@ -42,7 +42,7 @@ class PurgeTest extends Base
         $this->carol = (int) $this->container['userModel']->create(['username' => 'carol', 'password' => 'carol login password 1']);
         foreach ([$this->alice, $this->bob, $this->carol] as $id) {
             $kp = $this->principalWithWrap($id, 'unused passphrase '.$id, 1, 8192);
-            $this->sk[$id] = sodium_crypto_box_secretkey($kp);
+            $this->sk[$id] = $kp;
         }
         $s = $this->store();
         $this->g1 = $s->createGroup($this->alice, null, ['name' => 'g1']);
@@ -96,7 +96,7 @@ class PurgeTest extends Base
     {
         $r = $this->row('SELECT key_epoch, sealed_dek FROM vault_keys WHERE object_type = ? AND object_id = ? AND principal_id = ?', [$type, $id, $principalId]);
         $this->assertNotNull($r, "principal $principalId holds a key row for $type $id");
-        $kp = sodium_crypto_box_keypair_from_secretkey_and_publickey($this->sk[$principalId], sodium_crypto_box_publickey_from_secretkey($this->sk[$principalId]));
+        $kp = $this->sk[$principalId];
         return Sealer::openDek(base64_decode($r['sealed_dek']), $kp, $type, $id, (int) $r['key_epoch'], $principalId);
     }
 

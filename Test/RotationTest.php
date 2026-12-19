@@ -7,6 +7,7 @@ use Kanboard\Plugin\Vault\Crypto\Bridge;
 use Kanboard\Plugin\Vault\Crypto\CryptoException;
 use Kanboard\Plugin\Vault\Crypto\Encoding;
 use Kanboard\Plugin\Vault\Crypto\Kdf;
+use Kanboard\Plugin\Vault\Crypto\KeyAlg;
 use Kanboard\Plugin\Vault\Crypto\Sealer;
 use Kanboard\Plugin\Vault\Crypto\Wraps;
 use Kanboard\Plugin\Vault\Model\GrantModel;
@@ -120,7 +121,7 @@ class RotationTest extends Base
         }
         try {
             $sk = Aead::open(base64_decode($wrap['nonce']), base64_decode($wrap['wrapped_sk']), $this->kek($passphrase, $wrap),
-                Encoding::enc('wrap', 1, (int) $wrap['user_id'], (string) $wrap['method'], (string) ($wrap['credential_id'] ?? ''), (int) $wrap['id']));
+                Encoding::enc('wrap', Wraps::CRYPTO_V, (int) $wrap['user_id'], (string) $wrap['method'], (string) ($wrap['credential_id'] ?? ''), (int) $wrap['id']));
             return $sk !== '';
         } catch (CryptoException) {
             return false;
@@ -129,12 +130,12 @@ class RotationTest extends Base
 
     private function pkOf(string $sk): string
     {
-        return sodium_crypto_box_publickey_from_secretkey($sk);
+        return KeyAlg::publicFromSecret($sk);
     }
 
     private function keypair(string $sk): string
     {
-        return sodium_crypto_box_keypair_from_secretkey_and_publickey($sk, $this->pkOf($sk));
+        return $sk;
     }
 
     private function principalRow(int $userId): array
@@ -546,9 +547,9 @@ class RotationTest extends Base
         $this->assertSame($sk1, $this->rotation()->resume($this->alice, $sk2)['sk1']);
 
         $this->assertVaultError('not_found', fn () => $this->rotation()->resume($this->alice, $sk1));
-        $this->assertVaultError('not_found', fn () => $this->rotation()->resume($this->alice, sodium_crypto_box_secretkey(sodium_crypto_box_keypair())));
+        $this->assertVaultError('not_found', fn () => $this->rotation()->resume($this->alice, KeyAlg::generate()[0]));
         // A bridge that holds some other key (correctly sealed under sk2) fails the old_pk check.
-        $other = sodium_crypto_box_secretkey(sodium_crypto_box_keypair());
+        $other = KeyAlg::generate()[0];
         $this->assertSame('bridge: key does not match its public key', $this->thrown(fn () => Bridge::seal($other, $sk2, $this->alice, base64_decode($rot['old_pk']), base64_decode($rot['new_pk'])))->getMessage());
         $box = Aead::seal($other, sodium_crypto_generichash(Encoding::enc('bridge'), $sk2, 32), Encoding::enc('bridge', $this->alice, base64_decode($rot['old_pk']), base64_decode($rot['new_pk'])));
         $this->pdo()->prepare('UPDATE vault_rotations SET bridge_nonce = ?, bridge = ? WHERE user_id = ?')
@@ -588,7 +589,7 @@ class RotationTest extends Base
         $this->populate();
         [$sk1, $sk2] = $this->startedRotation();
         $rot = $this->row('SELECT * FROM vault_rotations WHERE user_id = ?', [$this->alice]);
-        $box = Aead::seal(sodium_crypto_box_secretkey(sodium_crypto_box_keypair()), sodium_crypto_generichash(Encoding::enc('bridge'), $sk2, 32),
+        $box = Aead::seal(KeyAlg::generate()[0], sodium_crypto_generichash(Encoding::enc('bridge'), $sk2, 32),
             Encoding::enc('bridge', $this->alice, base64_decode($rot['old_pk']), base64_decode($rot['new_pk'])));
         $this->pdo()->prepare('UPDATE vault_rotations SET bridge_nonce = ?, bridge = ? WHERE user_id = ?')
             ->execute([base64_encode($box['nonce']), base64_encode($box['ct']), $this->alice]);
@@ -615,7 +616,7 @@ class RotationTest extends Base
         $ct = base64_decode($this->row('SELECT ciphertext FROM vault_entries WHERE id = ?', [$e1])['ciphertext']);
         $ct[5] = chr(ord($ct[5]) ^ 1);
         $this->pdo()->prepare('UPDATE vault_entries SET ciphertext = ? WHERE id = ?')->execute([base64_encode($ct), $e1]);
-        $this->pdo()->prepare('UPDATE vault_entries SET crypto_v = 2 WHERE id = ?')->execute([$e2]);
+        $this->pdo()->prepare('UPDATE vault_entries SET crypto_v = 3 WHERE id = ?')->execute([$e2]);
 
         $r = $this->rotation();
         $this->assertVaultError('integrity_error', fn () => $r->complete($this->alice, $sk1, $sk2));
@@ -660,7 +661,7 @@ class RotationTest extends Base
         $this->populate();
         [$sk1, $sk2] = $this->startedRotation();
         $e4 = $this->objs[5][1];
-        $junk = Sealer::sealDek(random_bytes(32), 'entry', $e4, 1, $this->alice, sodium_crypto_box_publickey(sodium_crypto_box_keypair()));
+        $junk = Sealer::sealDek(random_bytes(32), 'entry', $e4, 1, $this->alice, KeyAlg::generate()[1]);
         $this->pdo()->prepare("UPDATE vault_keys SET sealed_dek = ? WHERE object_type = 'entry' AND object_id = ? AND principal_id = ?")
             ->execute([base64_encode($junk), $e4, $this->alice]);
         $this->rotation()->complete($this->alice, $sk1, $sk2);
@@ -679,7 +680,7 @@ class RotationTest extends Base
     {
         $this->populate();
         $sk1 = $this->skFor($this->alice, $this->alicePassphrase);
-        $this->pdo()->prepare('UPDATE vault_entries SET crypto_v = 2 WHERE id = ?')->execute([$this->objs[2][1]]);
+        $this->pdo()->prepare('UPDATE vault_entries SET crypto_v = 3 WHERE id = ?')->execute([$this->objs[2][1]]);
         $this->assertSame(RotationService::PENDING, $this->rotatingPrincipals()->changePassphrase($this->alice, $this->alicePassphrase, self::NEW_PASS, $sk1, self::IP));
         $this->assertNotNull($this->row('SELECT * FROM vault_rotations WHERE user_id = ?', [$this->alice]));
         $sk = $this->unlockFresh($this->alice, self::NEW_PASS, 'php-session-N');
@@ -707,7 +708,7 @@ class RotationTest extends Base
         $this->assertAliceReadsEverything($sk);
 
         $this->crashWhen = null;
-        $this->pdo()->prepare('UPDATE vault_entries SET crypto_v = 2 WHERE id = ?')->execute([$this->objs[7][1]]);
+        $this->pdo()->prepare('UPDATE vault_entries SET crypto_v = 3 WHERE id = ?')->execute([$this->objs[7][1]]);
         $sk = $this->unlockFresh($this->alice, $this->alicePassphrase, 'php-session-U2');
         $this->assertSame($sk2, $sk);
         $this->assertNotNull($this->row('SELECT * FROM vault_rotations WHERE user_id = ?', [$this->alice]));
@@ -745,7 +746,7 @@ class RotationTest extends Base
         $pk = $this->pkOf($sk1);
         $pdo = $this->pdo();
         $pdo->exec('BEGIN');
-        $ins = $pdo->prepare('INSERT INTO vault_entries (group_id, owner_id, created_by, version, key_epoch, nonce, ciphertext, crypto_v, created_at, updated_at) VALUES (?, ?, ?, 1, 1, ?, ?, 1, ?, ?)');
+        $ins = $pdo->prepare('INSERT INTO vault_entries (group_id, owner_id, created_by, version, key_epoch, nonce, ciphertext, crypto_v, created_at, updated_at) VALUES (?, ?, ?, 1, 1, ?, ?, 2, ?, ?)');
         $upd = $pdo->prepare('UPDATE vault_entries SET nonce = ?, ciphertext = ? WHERE id = ?');
         $key = $pdo->prepare("INSERT INTO vault_keys (object_type, object_id, principal_id, principal_key_gen, key_epoch, sealed_dek) VALUES ('entry', ?, ?, 1, 1, ?)");
         for ($i = 0; $i < 10000; $i++) {
@@ -782,7 +783,7 @@ class RotationTest extends Base
         $this->populate();
         [$sk1, $sk2] = $this->startedRotation();
         foreach ([2, 3] as $i) {
-            $this->pdo()->prepare('UPDATE vault_entries SET crypto_v = 2 WHERE id = ?')->execute([$this->objs[$i][1]]);
+            $this->pdo()->prepare('UPDATE vault_entries SET crypto_v = 3 WHERE id = ?')->execute([$this->objs[$i][1]]);
         }
         $lefts = [];
         for ($n = 0; $n < 6; $n++) {
@@ -801,7 +802,7 @@ class RotationTest extends Base
         $this->populate();
         [$sk1, $sk2] = $this->startedRotation();
         $e1 = $this->objs[2][1];
-        $this->pdo()->prepare('UPDATE vault_entries SET crypto_v = 2 WHERE id = ?')->execute([$e1]);
+        $this->pdo()->prepare('UPDATE vault_entries SET crypto_v = 3 WHERE id = ?')->execute([$e1]);
         $this->pdo()->exec("DELETE FROM vault_audit");
         $this->assertVaultError('integrity_error', fn () => $this->rotation()->complete($this->alice, $sk1, $sk2));
         $this->assertVaultError('integrity_error', fn () => $this->rotation()->complete($this->alice, $sk1, $sk2));

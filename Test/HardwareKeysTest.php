@@ -234,7 +234,7 @@ class HardwareKeysTest extends Base
             $this->assertSame(Fixtures::ENTRY_PASSWORD, $this->store()->readField($this->alice, $e, 'password', $sk));
         }
         // A backup taken now is useless to the pre-rotation key.
-        $keypair = sodium_crypto_box_keypair_from_secretkey_and_publickey($oldSk, sodium_crypto_box_publickey_from_secretkey($oldSk));
+        $keypair = $oldSk;
         $s = $this->pdo()->query('SELECT * FROM vault_keys');
         foreach ($s->fetchAll(\PDO::FETCH_ASSOC) as $k) {
             try {
@@ -453,7 +453,7 @@ class HardwareKeysTest extends Base
         $ikm = ($this->argon())(Fixtures::PASSPHRASE, base64_decode($w['kdf_salt']), (int) $w['kdf_ops'], (int) $w['kdf_mem']);
         $kek = \Kanboard\Plugin\Vault\Crypto\Kdf::kek($ikm, 'prf', $a->rawId, $a->prf($this->saltOf($a)));
         $pk = base64_decode($this->row('SELECT public_key FROM vault_principals WHERE user_id = ?', [$this->alice])['public_key']);
-        $this->assertSame($pk, sodium_crypto_box_publickey_from_secretkey(\Kanboard\Plugin\Vault\Crypto\Wraps::unwrap($w, $kek, $pk)));
+        $this->assertSame($pk, \Kanboard\Plugin\Vault\Crypto\KeyAlg::publicFromSecret(\Kanboard\Plugin\Vault\Crypto\Wraps::unwrap($w, $kek, $pk)));
         $this->unlockWithKey($a);
         $this->assertSame(0, $streak(), 'a success resets the streak');
     }

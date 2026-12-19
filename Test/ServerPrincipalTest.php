@@ -59,7 +59,7 @@ class ServerPrincipalTest extends Base
         $this->assertSame(0600, fileperms($this->keyPath) & 07777);
         $fileKey = (new ServerKeyFile($this->keyPath))->read();
         $wrap = ['id' => 1, 'user_id' => -1, 'method' => 'server', 'credential_id' => null,
-            'nonce' => $meta['server_wrap_nonce'], 'wrapped_sk' => $meta['server_wrapped_sk'], 'crypto_v' => 1];
+            'nonce' => $meta['server_wrap_nonce'], 'wrapped_sk' => $meta['server_wrapped_sk'], 'crypto_v' => Wraps::CRYPTO_V];
         $pk = base64_decode($p['public_key']);
         $this->assertSame(32, strlen(Wraps::unwrap($wrap, Kdf::kek($fileKey, 'server', -1), $pk)));
         foreach ([[['id' => 2] + $wrap, Kdf::kek($fileKey, 'server', -1)], [$wrap, Kdf::kek($fileKey, 'server', -2)]] as [$w, $kek]) {
@@ -175,12 +175,11 @@ class ServerPrincipalTest extends Base
         $sealed = $this->row('SELECT server_field_mac_sealed FROM vault_meta WHERE id = 1')['server_field_mac_sealed'];
         $raw = base64_decode((string) $sealed, true);
         $this->assertNotFalse($raw);
-        $this->assertSame(32 + SODIUM_CRYPTO_BOX_SEALBYTES + strlen(\Kanboard\Plugin\Vault\Crypto\Encoding::enc('fieldmac', -1, '')), strlen($raw));
+        $this->assertSame(32 + 14 + SODIUM_CRYPTO_KEM_CIPHERTEXTBYTES + 24 + 16, strlen($raw));
         $key = $this->freshProvider()->openFieldMacKey();
         $this->assertSame(32, strlen($key));
         $sk = $this->serverSk();
-        $kp = sodium_crypto_box_keypair_from_secretkey_and_publickey($sk, $this->server()->publicKey());
-        $this->assertSame($key, Sealer::openFieldMacKey($raw, $kp, -1), 'sealed to the Server pk with its principal id');
+        $this->assertSame($key, Sealer::openFieldMacKey($raw, $sk, -1), 'sealed to the Server pk with its principal id');
         $this->assertSame($key, $this->freshProvider()->openFieldMacKey(), 'stable while on');
         $this->assertNotInDump($key, vault_test_dump($this->pdo()), 'the field-MAC key');
 

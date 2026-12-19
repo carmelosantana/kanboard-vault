@@ -197,7 +197,7 @@ class SensitiveParameterTest extends Base
             $meta = $this->row('SELECT server_wrap_id, server_wrap_nonce, server_wrapped_sk FROM vault_meta WHERE id = 1');
             $pk = base64_decode($this->row('SELECT public_key FROM vault_principals WHERE user_id = -1')['public_key']);
             $sk = Wraps::unwrap(['id' => (int) $meta['server_wrap_id'], 'user_id' => -1, 'method' => 'server', 'credential_id' => null,
-                'nonce' => $meta['server_wrap_nonce'], 'wrapped_sk' => $meta['server_wrapped_sk'], 'crypto_v' => 1], Kdf::kek($file->read(), 'server', -1), $pk);
+                'nonce' => $meta['server_wrap_nonce'], 'wrapped_sk' => $meta['server_wrapped_sk'], 'crypto_v' => Wraps::CRYPTO_V], Kdf::kek($file->read(), 'server', -1), $pk);
             $this->assertSame(32, strlen((new FileKeyProvider($this->container, $file))->openFieldMacKey()), 'opens while the column is there');
 
             $this->pdo()->exec('ALTER TABLE vault_meta RENAME COLUMN server_field_mac_sealed TO server_field_mac_gone');
@@ -310,10 +310,9 @@ class SensitiveParameterTest extends Base
             'Aead::open key' => [$k, fn () => Aead::open('bad nonce', 'ct', $k, 'ad')],
             'Wraps::wrap sk' => [$s, fn () => Wraps::wrap($s, $k, 1, 'nonsense', '', 1)],
             'Wraps::wrap kek' => [$k, fn () => Wraps::wrap($s, $k, 1, 'nonsense', '', 1)],
-            'Wraps::unwrap kek' => [$k, fn () => Wraps::unwrap(['crypto_v' => 1, 'method' => 'passphrase', 'nonce' => base64_encode(random_bytes(24)), 'wrapped_sk' => base64_encode(random_bytes(48)), 'user_id' => 1, 'id' => 1], $k, 'pk')],
+            'Wraps::unwrap kek' => [$k, fn () => Wraps::unwrap(['crypto_v' => Wraps::CRYPTO_V, 'method' => 'passphrase', 'nonce' => base64_encode(random_bytes(24)), 'wrapped_sk' => base64_encode(random_bytes(48)), 'user_id' => 1, 'id' => 1], $k, 'pk')],
             'Wraps::sealOrg sk' => [$s, fn () => Wraps::sealOrg($s.'x', 1, 'pk')],
             'Wraps::openOrg keypair' => [$k, fn () => Wraps::openOrg('sealed', $k.$k, 1, 'pk')],
-            'Wraps::field plain' => [$s, fn () => Wraps::field($s, 'prefix', 3, 'x')],
             'Sealer::sealDek dek' => [$s, fn () => Sealer::sealDek($s.'x', 'entry', 1, 1, 1, 'pk')],
             'Sealer::openDek keypair' => [$k, fn () => Sealer::openDek('sealed', $k.$k, 'entry', 1, 1, 1)],
             // R1: the field-MAC key sealed to Server, and the keypair that opens it.

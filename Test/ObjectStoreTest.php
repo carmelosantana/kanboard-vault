@@ -5,6 +5,7 @@ require_once __DIR__.'/Support/VaultFixture.php';
 use Kanboard\Plugin\Vault\Crypto\Aead;
 use Kanboard\Plugin\Vault\Crypto\Encoding;
 use Kanboard\Plugin\Vault\Crypto\Sealer;
+use Kanboard\Plugin\Vault\Crypto\KeyAlg;
 use Kanboard\Plugin\Vault\Model\EntryPayload;
 use Kanboard\Plugin\Vault\Model\ObjectStore;
 use KanboardTests\units\Base;
@@ -62,10 +63,10 @@ class ObjectStoreTest extends Base
     // A principal row with a fresh keypair (no wrap: these tests hand sk in directly). Returns sk.
     private function enrol(int $userId, int $keyGen = 1): string
     {
-        $keypair = sodium_crypto_box_keypair();
+        [$sk, $pk] = KeyAlg::generate();
         $this->pdo()->prepare("INSERT INTO vault_principals (user_id, kind, public_key, key_gen, state, created_at, live_user_id) VALUES (?, 'human', ?, ?, 'active', ?, ?)")
-            ->execute([$userId, base64_encode(sodium_crypto_box_publickey($keypair)), $keyGen, $this->now, $userId]);
-        return sodium_crypto_box_secretkey($keypair);
+            ->execute([$userId, base64_encode($pk), $keyGen, $this->now, $userId]);
+        return $sk;
     }
 
     private function store(): ObjectStore
@@ -80,7 +81,7 @@ class ObjectStoreTest extends Base
 
     private function keypair(string $sk): string
     {
-        return sodium_crypto_box_keypair_from_secretkey_and_publickey($sk, sodium_crypto_box_publickey_from_secretkey($sk));
+        return $sk;
     }
 
     // Kills: a lossy JSON encoding (escaped unicode is fine, but a mangled or truncated value is not), and a
@@ -149,8 +150,8 @@ class ObjectStoreTest extends Base
             $this->assertStringNotContainsString($needle, $dump);
         }
         $row = $this->row('SELECT crypto_v, key_epoch, version FROM vault_entries WHERE id = ?', [$id]);
-        $this->assertSame([1, 1, 2], array_map('intval', array_values($row)));
-        $this->assertSame(1, (int) $this->row('SELECT crypto_v FROM vault_groups WHERE id = ?', [$g])['crypto_v']);
+        $this->assertSame([2, 1, 2], array_map('intval', array_values($row)));
+        $this->assertSame(2, (int) $this->row('SELECT crypto_v FROM vault_groups WHERE id = ?', [$g])['crypto_v']);
     }
 
     // Kills: a read path that trusts the key row (or the actor id) alone, a missing sk/pk check, and leaking
@@ -170,7 +171,7 @@ class ObjectStoreTest extends Base
         $this->assertVaultError('not_found', fn () => $s->readEntry($this->alice, $id, 'short'));
         // A key row for Bob (as a stale grant might leave) does not grant access on its own.
         $this->pdo()->prepare("INSERT INTO vault_keys (object_type, object_id, principal_id, principal_key_gen, key_epoch, sealed_dek) VALUES ('entry', ?, ?, 1, 1, ?)")
-            ->execute([$id, $this->bob, base64_encode(Sealer::sealDek($this->dekOf('entry', $id), 'entry', $id, 1, $this->bob, sodium_crypto_box_publickey_from_secretkey($this->bobSk)))]);
+            ->execute([$id, $this->bob, base64_encode(Sealer::sealDek($this->dekOf('entry', $id), 'entry', $id, 1, $this->bob, KeyAlg::publicFromSecret($this->bobSk)))]);
         $this->assertVaultError('not_found', fn () => $s->readEntry($this->bob, $id, $this->bobSk));
         $this->assertVaultError('not_found', fn () => $s->listEntries($this->bob, $g, $this->bobSk));
         $this->assertVaultError('not_found', fn () => $s->readGroup($this->bob, $g, $this->bobSk));
@@ -279,7 +280,31 @@ class ObjectStoreTest extends Base
     private function setDek(string $type, int $id, int $principal, string $sk, int $epoch, string $dek): void
     {
         $this->pdo()->prepare('UPDATE vault_keys SET sealed_dek = ?, key_epoch = ? WHERE object_type = ? AND object_id = ? AND principal_id = ?')
-            ->execute([base64_encode(Sealer::sealDek($dek, $type, $id, $epoch, $principal, sodium_crypto_box_publickey_from_secretkey($sk))), $epoch, $type, $id, $principal]);
+            ->execute([base64_encode(Sealer::sealDek($dek, $type, $id, $epoch, $principal, KeyAlg::publicFromSecret($sk))), $epoch, $type, $id, $principal]);
+    }
+
+    // A copied backup can be altered before restore. Exercise the complete model read path for each cryptographic
+    // component, not just the cipher helpers: no modified bytes may yield a secret or a distinguishable detail.
+    public function testTamperedStoredCiphertextAndRecipientSealFailClosed(): void
+    {
+        $group = $this->aliceGroup();
+        $id = $this->store()->createEntry($this->alice, $group, ['title' => 'safe', 'password' => 'vault-secret']);
+        $this->assertSame('vault-secret', $this->store()->readField($this->alice, $id, 'password', $this->aliceSk));
+
+        foreach ([['vault_entries', 'nonce'], ['vault_entries', 'ciphertext'], ['vault_keys', 'sealed_dek']] as [$table, $column]) {
+            $where = $table === 'vault_entries' ? 'id = ?' : "object_type = 'entry' AND object_id = ? AND principal_id = {$this->alice}";
+            $original = $this->row("SELECT $column FROM $table WHERE $where", [$id])[$column];
+            $bytes = base64_decode($original, true);
+            $this->assertNotFalse($bytes);
+            $bytes[0] = chr(ord($bytes[0]) ^ 1);
+            $this->pdo()->prepare("UPDATE $table SET $column = ? WHERE $where")->execute([base64_encode($bytes), $id]);
+            try {
+                $this->assertVaultError('not_found', fn () => $this->store()->readField($this->alice, $id, 'password', $this->aliceSk));
+            } finally {
+                $this->pdo()->prepare("UPDATE $table SET $column = ? WHERE $where")->execute([$original, $id]);
+            }
+            $this->assertSame('vault-secret', $this->store()->readField($this->alice, $id, 'password', $this->aliceSk));
+        }
     }
 
     // Entry 2's key row is re-sealed to hold entry 1's DEK, so only the AD stands between a copied ciphertext
@@ -296,7 +321,7 @@ class ObjectStoreTest extends Base
         // Control: with the same DEK and an honest AD, the copied ciphertext would decrypt.
         $this->setDek('entry', $e2, $this->alice, $this->aliceSk, 1, $dek1);
         $this->pdo()->prepare('UPDATE vault_entries SET nonce = ?, ciphertext = ? WHERE id = ?')->execute([$src['nonce'], $src['ciphertext'], $e2]);
-        $this->assertSame('one', json_decode(Aead::open(base64_decode($src['nonce']), base64_decode($src['ciphertext']), $dek1, Encoding::enc('entry', 1, $e1, $this->alice, 1)), true)['title']);
+        $this->assertSame('one', json_decode(Aead::open(base64_decode($src['nonce']), base64_decode($src['ciphertext']), $dek1, ObjectStore::ad('entry', $e1, $this->alice, 1)), true)['title']);
         $this->assertVaultError('not_found', fn () => $s->readEntry($this->alice, $e2, $this->aliceSk));
         // R23: the list shows the copied row as integrity_error instead of its (entry 1) data.
         $this->assertSame(['id' => $e2, 'group_id' => $g, 'integrity_error' => true], $s->listEntries($this->alice, $g, $this->aliceSk)[1]);

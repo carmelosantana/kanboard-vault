@@ -103,7 +103,7 @@ class VaultSession extends Base
         if (! $this->transportAllowed()) {
             throw new VaultException('https_required');
         }
-        if (strlen($sk) !== SODIUM_CRYPTO_BOX_SECRETKEYBYTES || $userId <= 0 || ($nextSk !== null && strlen($nextSk) !== SODIUM_CRYPTO_BOX_SECRETKEYBYTES)) {
+        if (strlen($sk) !== 32 || $userId <= 0 || ($nextSk !== null && strlen($nextSk) !== 32)) {
             throw new InvalidArgumentException('Vault session: bad secret key or user');
         }
         $sidHash = $this->sidHash();

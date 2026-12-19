@@ -65,18 +65,18 @@ final class FileKeyProvider extends Base implements KeyProvider
 
     public function openSealedDek(string $sealed, DekContext $ctx): string
     {
-        return $this->withKeypair(static fn (#[\SensitiveParameter] string $keypair): string => Sealer::openDek($sealed, $keypair, $ctx->objectType, $ctx->objectId, $ctx->keyEpoch, $ctx->principalId));
+        return $this->withSeed(static fn (#[\SensitiveParameter] string $sk): string => Sealer::openDek($sealed, $sk, $ctx->objectType, $ctx->objectId, $ctx->keyEpoch, $ctx->principalId));
     }
 
     public function openFieldMacKey(): string
     {
-        return $this->withKeypair(static function (#[\SensitiveParameter] string $keypair, VaultDb $db): string {
+        return $this->withSeed(static function (#[\SensitiveParameter] string $sk, VaultDb $db): string {
             $row = $db->fetchOne('SELECT server_field_mac_sealed FROM vault_meta WHERE id = 1');
             $sealed = base64_decode((string) ($row['server_field_mac_sealed'] ?? ''), true);
             if ($sealed === false || $sealed === '') {
                 throw new ServerKeyUnavailable();
             }
-            return Sealer::openFieldMacKey($sealed, $keypair, ServerPrincipal::ID);
+            return Sealer::openFieldMacKey($sealed, $sk, ServerPrincipal::ID);
         });
     }
 
@@ -103,27 +103,25 @@ final class FileKeyProvider extends Base implements KeyProvider
     }
 
     /**
-     * Runs $fn with the Server keypair and wipes it after. Every key failure is ServerKeyUnavailable; anything else (a
-     * database error) propagates, so every $fn marks its keypair parameter #[\SensitiveParameter] to keep it out of
+     * Runs $fn with the Server secret seed and wipes it after. Every key failure is ServerKeyUnavailable; anything else (a
+     * database error) propagates, so every $fn marks its seed parameter #[\SensitiveParameter] to keep it out of
      * that exception's trace.
      *
      * @template T
      * @param callable(string, VaultDb): T $fn
      * @return T
      */
-    private function withKeypair(callable $fn): mixed
+    private function withSeed(callable $fn): mixed
     {
-        $sk = $keypair = '';
+        $sk = '';
         try {
             $db = new VaultDb($this->container);
             $sk = $this->unwrapSk($db, $this->fileKey());
-            $keypair = sodium_crypto_box_keypair_from_secretkey_and_publickey($sk, sodium_crypto_box_publickey_from_secretkey($sk));
-            return $fn($keypair, $db);
+            return $fn($sk, $db);
         } catch (CryptoException|SodiumException|ValueError|ServerKeyUnavailable) {
             throw new ServerKeyUnavailable();
         } finally {
             sodium_memzero($sk);
-            sodium_memzero($keypair);
         }
     }
 

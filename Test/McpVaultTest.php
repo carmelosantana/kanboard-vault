@@ -153,7 +153,7 @@ class McpVaultTest extends Base
         $this->assertSame(['server_sharing', 'checks'], array_keys($off));
         $this->assertFalse($off['server_sharing']);
         $this->assertSame(
-            ['https', 'plugin_installer', 'plugin_dir_writable', 'proxy_headers', 'sodium', 'lock_dir', 'server_sharing', 'key_provider', 'entries_at_risk'],
+            ['https', 'plugin_installer', 'plugin_dir_writable', 'proxy_headers', 'sodium', 'post_quantum', 'lock_dir', 'server_sharing', 'key_provider', 'entries_at_risk'],
             array_column($off['checks'], 'name')
         );
         foreach ($off['checks'] as $check) {

@@ -4,20 +4,20 @@
 #   1. keepassxc-cli writes the gate's databases (Unicode and tabs; 10,000 entries) in a throwaway container built
 #      from Dockerfile here (no build context, no network, only a fresh temporary folder mounted), and
 #      gate-fixtures.mjs crafts the broken ones from them: truncated, a bad block HMAC, a hostile KDF header.
-#   2. A throwaway Kanboard container, built from the harness's testing/Dockerfile.sodium with this Vault copied in,
+#   2. A throwaway Kanboard container, built on PHP 8.6 with this Vault copied in,
 #      runs on a random 127.0.0.1 port with its own data (never the :8081 dev stack's) and is removed afterwards.
 #   3. gate.mjs drives headless Chrome over raw CDP through the real import and export pages (import, refusals,
 #      export with a fresh re-auth, download).
 #   4. verify.py opens the export with pykeepass and keepassxc-cli (ls, show, export), inside the gate container, and
 #      compares every group and entry, field for field.
 # Run from anywhere: bash Vault/Test/kdbx-gate/run.sh
-# Env: CHROME (default /usr/bin/google-chrome); KB_DOCKERFILE (default ../testing/Dockerfile.sodium next to this
-# Vault checkout, as in the plugins harness); KDBX_GATE_KEEP=1 keeps the work folder (it holds the export and its
+# Env: CHROME (default /usr/bin/google-chrome); KB_SOURCE (checked-out Kanboard source);
+# KDBX_GATE_KEEP=1 keeps the work folder (it holds the export and its
 # password: test data only).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 vault=$(cd "$here/../.." && pwd)
-dockerfile=${KB_DOCKERFILE:-$(cd "$vault/.." && pwd)/testing/Dockerfile.sodium}
+kb_source=${KB_SOURCE:-$(cd "$vault/.." && pwd)/testing/kanboard-src}
 work=$(mktemp -d)
 chmod 0755 "$work"
 name="vault-kdbx-gate-$$-$RANDOM"
@@ -36,7 +36,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-[ -f "$dockerfile" ] || { echo "no Kanboard Dockerfile at $dockerfile (set KB_DOCKERFILE)"; exit 1; }
+[ -f "$kb_source/index.php" ] || { echo "no Kanboard source at $kb_source (set KB_SOURCE)"; exit 1; }
 
 echo '== 1. fixtures (keepassxc-cli in the gate container)'
 docker build -q -t "$gate_image" - < "$here/Dockerfile" >/dev/null
@@ -62,16 +62,12 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e PW="$pw" -v "$work:
 node "$here/gate-fixtures.mjs" craft "$work"
 
 echo '== 2. throwaway Kanboard'
-docker build -q -t "$kb_image" - < "$dockerfile" >/dev/null
-docker create --name "$name" -p 127.0.0.1::80 -e VAULT_DEV_INSECURE_LOCALHOST=1 "$kb_image" >/dev/null
-# php-fpm passes only whitelisted variables (clear_env): the image's list plus the Vault dev opt-in.
-docker run --rm --entrypoint cat "$kb_image" /etc/php84/php-fpm.d/env.conf > "$work/env.conf"
-printf '\nenv[VAULT_DEV_INSECURE_LOCALHOST] = $VAULT_DEV_INSECURE_LOCALHOST\n' >> "$work/env.conf"
-docker cp "$work/env.conf" "$name:/etc/php84/php-fpm.d/env.conf"
+docker build -q -t "$kb_image" -f "$vault/Test/post-quantum/Dockerfile.web" "$kb_source" >/dev/null
+docker create --name "$name" -p 127.0.0.1::8000 -e VAULT_DEV_INSECURE_LOCALHOST=1 "$kb_image" >/dev/null
 tar -C "$vault/.." --exclude="$(basename "$vault")/.git" -cf - "$(basename "$vault")" \
   | docker cp - "$name:/var/www/app/plugins/"
 docker start "$name" >/dev/null
-port=$(docker port "$name" 80/tcp | head -1 | sed 's/.*://')
+port=$(docker port "$name" 8000/tcp | head -1 | sed 's/.*://')
 echo "   $name on http://localhost:$port"
 
 echo '== 3. import and export in headless Chrome (CDP)'

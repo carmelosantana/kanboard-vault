@@ -154,11 +154,20 @@ The guarantees above assume HTTPS; `PLUGIN_INSTALLER` off and a plugin directory
 correctly configured trusted proxies; and ext-sodium. The settings page checks each one. The README explains the
 proxy and Cloudflare Tunnel set-up.
 
+### Post-quantum status
+
+Vault seals recipient keys with X-Wing, a hybrid of ML-KEM-768 and X25519, and encrypts payloads with
+XChaCha20-Poly1305 under random 256-bit keys. The X-Wing envelope binds the recipient, object, key epoch, KEM
+ciphertext and format version. Vault requires PHP 8.6 with libsodium 1.0.22 or later and disables its routes with
+an inline warning when that runtime is unavailable. Existing classical-format databases require a client export,
+a fresh Vault database, and client import. This does not repair previously copied backups. X-Wing is a hybrid
+construction, not a claim of FIPS 203 validation. See the [research note](post-quantum-research.md).
+
 ## Crypto design, in brief
 
 Everything uses libsodium (ext-sodium) on the server, and WebCrypto plus vendored code in the browser.
 
-- **Principals.** Every user or agent in the vault has an X25519 keypair. The private key exists only inside
+- **Principals.** Every user or agent in the vault has an X-Wing public key and a 32-byte secret seed. The seed exists only inside
   *wraps*: XChaCha20-Poly1305 under a key derived from a factor. Factors: the passphrase (Argon2id, 3 passes, 64 MiB,
   per-wrap salt and parameters), a passphrase plus a hardware key's PRF output, a recovery code (160 random bits),
   an org recovery key (a sealed box to the org public key), or an agent's 256-bit vault key.

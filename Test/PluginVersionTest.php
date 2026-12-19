@@ -10,11 +10,11 @@ class PluginVersionTest extends Base
     public function testVersionsAgree(): void
     {
         $json = json_decode(file_get_contents(__DIR__.'/../plugin.json'), true);
-        $this->assertSame('1.4.0', $json['version']);
+        $this->assertSame('2.0.0', $json['version']);
         $this->assertSame($json['version'], (new Plugin($this->container))->getPluginVersion());
         $this->assertSame('MIT', $json['license']);
         $this->assertSame('>=1.2.47', $json['kanboard_version']);
-        $this->assertSame('>=8.4', $json['php_version']);
+        $this->assertSame('>=8.6', $json['php_version']);
         $this->assertSame([], $json['requires']);
         // ModMenu reads an array of {plugin, min_version, reason} with a bare version and silently drops any other shape.
         // Kills: the old {"name", "version": ">=..."} form coming back.

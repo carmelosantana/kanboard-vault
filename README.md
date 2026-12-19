@@ -11,31 +11,33 @@ passphrase (and hardware key, if they enrolled one). The one exception is an ent
 and only when the backup also holds the Server key file ([Server sharing](#server-sharing)). The server decrypts
 in memory while it serves an unlocked user, so Vault does not defend against a compromised server. [docs/security.md](docs/security.md) has the threat model.
 
-> Status: v1.0.0 is not released yet.
+**Post-quantum format:** Vault uses X-Wing (ML-KEM-768 + X25519) for recipient keys, with XChaCha20-Poly1305 for
+object encryption. It requires PHP 8.6 with libsodium 1.0.22 or later. On unsupported servers, Vault disables
+its routes and shows an inline warning. See [the research note](docs/post-quantum-research.md) for the limits of
+this protection.
+
+> Status: the post-quantum 2.0.0 cutover is not released yet.
 
 ## Requirements
 
-- Kanboard `>=1.2.47` and PHP `>=8.4`.
+- Kanboard `>=1.2.47` and PHP `>=8.6` linked with libsodium `>=1.0.22`.
 - SQLite, MySQL 8.0.16 or later, MariaDB 10.3.10 or later, or Postgres. Older MySQL and MariaDB releases have no
   `information_schema.CHECK_CONSTRAINTS`, which the schema migration reads (MySQL before 8.0.16 also ignores CHECK).
-- The PHP **sodium** extension (`sodium_crypto_pwhash`). Without it Vault registers no routes and shows
-  administrators a notice instead.
+- The PHP **sodium** extension with `sodium_crypto_kem_*` X-Wing functions. Without it Vault registers no
+  routes and shows users a short warning.
 - HTTPS. Vault refuses to unlock over plain HTTP.
 
 ## Install
 
-### The Docker image, with sodium
+### PHP runtime
 
-The official `kanboard/kanboard` image doesn't ship sodium. Build a small image on top of it:
+Use a PHP 8.6 build linked against libsodium 1.0.22 or later, with the KEM functions enabled. Check the same PHP
+runtime that serves Kanboard with `php -r 'var_dump(function_exists("sodium_crypto_kem_keypair"), defined("SODIUM_CRYPTO_KEM_PUBLICKEYBYTES") ? SODIUM_CRYPTO_KEM_PUBLICKEYBYTES : null);'`;
+Vault expects `true` and `1216`. The [pinned test image](Test/post-quantum/Dockerfile) shows one working build.
 
-```dockerfile
-FROM kanboard/kanboard:v1.2.58
-# Take the package prefix from the image's own PHP (v1.2.58 ships 8.5), so the core and sodium match.
-RUN p="php$(php -r 'echo PHP_MAJOR_VERSION, PHP_MINOR_VERSION;')" && apk add --no-cache "$p-sodium" && php -m | grep -qx sodium
-```
-
-Check it with `docker exec <container> php -m | grep sodium`. On other installs, install your distribution's PHP
-sodium package.
+The post-quantum format is a one-time incompatible cutover. If you have Vault data from an earlier build, export
+it from the client before updating, start with a fresh Vault database, then import it through the client. Existing
+classical recipient seals are not readable in the new format; there is no in-place crypto migration.
 
 ### The plugin
 
@@ -457,21 +459,18 @@ activity view shows the same events either way.
 
 ## Development
 
-The PHPUnit suite runs inside the
-[Kanboard plugins harness](https://github.com/carmelosantana/kanboard-plugins), next to this checkout:
+The PHPUnit suite runs with the pinned X-Wing PHP 8.6 image and a Kanboard checkout with Composer dependencies installed.
+By default, the script reads `../testing/kanboard-src` and `../testing/phpunit.phar`; set `KB_SOURCE` and
+`PHPUNIT_PHAR` if yours are elsewhere:
 
 ```sh
-./testing/run-plugin-tests.sh Vault                 # SQLite
-./testing/run-realdb-tests.sh Vault mariadb         # MariaDB 11.4, throwaway container
-./testing/run-realdb-tests.sh Vault postgres        # Postgres 17, throwaway container
-node --test Vault/Test/js                           # the browser code, zero dependencies
+bash Test/post-quantum/run-unit.sh
+node --test Test/js
 ```
 
-`run-realdb-tests.sh` starts the database in a throwaway container on an internal Docker network (no route out),
-mounts only what the suite needs, and removes everything afterwards.
-
 `Test/e2e/mcp.sh` calls both MCP tools over HTTP on a throwaway container and searches every reply, the database and
-the debug log for the secrets it planted. Its header lists what it needs.
+the debug log for the secrets it planted. It needs McpServer 0.7.0 or later, Agents, and a Kanboard source checkout;
+its header lists the setup.
 
 ### The KeePassXC gate (CI)
 
@@ -486,7 +485,7 @@ Run it locally with Docker, Node 22 and Chrome:
 bash Vault/Test/kdbx-gate/run.sh
 ```
 
-It builds a throwaway Kanboard from `../testing/Dockerfile.sodium` (override with `KB_DOCKERFILE`) on a random
+It builds a throwaway Kanboard on PHP 8.6 from `../testing/kanboard-src` (override with `KB_SOURCE`) on a random
 `127.0.0.1` port, never your dev stack. `CHROME` sets the browser path; `KDBX_GATE_KEEP=1` keeps the work folder.
 
 `Test/fixtures` holds private keys for software authenticators that exist only in the tests. They are not secrets;

@@ -1,6 +1,7 @@
 <?php
 namespace Kanboard\Plugin\Vault\Model;
 
+use Kanboard\Plugin\Vault\Crypto\KeyAlg;
 use Closure;
 use InvalidArgumentException;
 use Kanboard\Core\Base;
@@ -884,7 +885,7 @@ class HardwareKeys extends Base
     private static function keyMatches(#[\SensitiveParameter] string $sk, string $pk): bool
     {
         try {
-            return strlen($sk) === SODIUM_CRYPTO_BOX_SECRETKEYBYTES && hash_equals($pk, sodium_crypto_box_publickey_from_secretkey($sk));
+            return KeyAlg::matches($sk, $pk);
         } catch (SodiumException|ValueError) {
             return false;
         }

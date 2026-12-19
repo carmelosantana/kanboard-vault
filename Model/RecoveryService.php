@@ -1,6 +1,7 @@
 <?php
 namespace Kanboard\Plugin\Vault\Model;
 
+use Kanboard\Plugin\Vault\Crypto\KeyAlg;
 use Closure;
 use Kanboard\Core\Base;
 use Kanboard\Plugin\Vault\Crypto\CryptoException;
@@ -22,7 +23,7 @@ use ValueError;
 //   The use is one transaction: the code's wrap is re-checked, hardware keys and sessions go, and the rotation's
 //   start (which deletes every old wrap, the recovery wrap included, and writes the new passphrase's pending wrap)
 //   commits with it. A failure before that commit changes nothing, so the old code stays valid.
-// - The org wrap is also a vault_wraps row, method 'org': crypto_box_seal(enc("orgwrap", principal_id, sk), org_pk)
+// - The org wrap is also a vault_wraps row, method 'org': an X-Wing envelope bound to the principal id.
 //   in wrapped_sk (no nonce, no KDF). Living in vault_wraps means RotationService::start deletes it with the
 //   other wraps; start re-seals it to sk2 when the policy still allows it, and finish activates it.
 // - Org recovery and code use run a rotation that keeps only the new passphrase: hardware-key wraps go with
@@ -247,9 +248,7 @@ class RecoveryService extends Base
     // and queues a rotation for each user that had one, so the old secret opens nothing written afterwards.
     public function orgKeygen(bool $replace = false): string
     {
-        $keypair = sodium_crypto_box_keypair();
-        $sk = sodium_crypto_box_secretkey($keypair);
-        $pk = sodium_crypto_box_publickey($keypair);
+        [$sk, $pk] = KeyAlg::generate();
         try {
             $this->lock()->exclusive(function () use ($pk, $replace): void {
                 $db = $this->vdb();
@@ -266,7 +265,6 @@ class RecoveryService extends Base
             return OrgSecret::format($sk);
         } finally {
             sodium_memzero($sk);
-            sodium_memzero($keypair);
         }
     }
 
@@ -291,7 +289,7 @@ class RecoveryService extends Base
                 throw new VaultException('recovery_failed');
             }
             $userId = (int) $user['id'];
-            $orgKeypair = sodium_crypto_box_keypair_from_secretkey_and_publickey($orgSk, $orgPk);
+            $orgKeypair = $orgSk;
             $this->principals()->validateNewPassphrase($userId, $newPassphrase);
             $slot = $this->slots->acquire($userId);
             if ($slot === null) {
@@ -550,7 +548,7 @@ class RecoveryService extends Base
             [$userId]
         );
         $pk = $row === null ? false : base64_decode((string) $row['public_key'], true);
-        if ($pk === false || strlen($pk) !== SODIUM_CRYPTO_BOX_PUBLICKEYBYTES) {
+        if ($pk === false || strlen($pk) !== SODIUM_CRYPTO_KEM_PUBLICKEYBYTES) {
             return null;
         }
         return [
@@ -570,7 +568,7 @@ class RecoveryService extends Base
     private static function keyMatches(#[\SensitiveParameter] string $sk, string $pk): bool
     {
         try {
-            return strlen($sk) === SODIUM_CRYPTO_BOX_SECRETKEYBYTES && hash_equals($pk, sodium_crypto_box_publickey_from_secretkey($sk));
+            return KeyAlg::matches($sk, $pk);
         } catch (SodiumException|ValueError) {
             return false;
         }

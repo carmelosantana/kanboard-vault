@@ -72,7 +72,7 @@ class EnrolUnlockTest extends Base
         $this->assertSame(1, $principal['key_gen']);
         $this->assertSame('active', $principal['state']);
         $pk = base64_decode($principal['public_key'], true);
-        $this->assertSame(SODIUM_CRYPTO_BOX_PUBLICKEYBYTES, strlen($pk));
+        $this->assertSame(SODIUM_CRYPTO_KEM_PUBLICKEYBYTES, strlen($pk));
 
         $wrap = $this->row('SELECT * FROM vault_wraps WHERE user_id = ?', [$this->alice]);
         $this->assertSame('passphrase', $wrap['method']);
@@ -81,12 +81,12 @@ class EnrolUnlockTest extends Base
         $this->assertSame(Kdf::DEFAULT_MEM, (int) $wrap['kdf_mem']);
         $this->assertSame('active', $wrap['status']);
         $this->assertSame(1, (int) $wrap['key_gen']);
-        $this->assertSame(1, (int) $wrap['crypto_v']);
+        $this->assertSame(Wraps::CRYPTO_V, (int) $wrap['crypto_v']);
         $salt = base64_decode($wrap['kdf_salt'], true);
         $this->assertSame(SODIUM_CRYPTO_PWHASH_SALTBYTES, strlen($salt));
         $kek = Kdf::kek(Kdf::argon2id($this->alicePassphrase, $salt, Kdf::DEFAULT_OPS, Kdf::DEFAULT_MEM), 'passphrase');
         $sk = Wraps::unwrap($wrap, $kek, $pk);
-        $this->assertSame($pk, sodium_crypto_box_publickey_from_secretkey($sk));
+        $this->assertSame($pk, \Kanboard\Plugin\Vault\Crypto\KeyAlg::publicFromSecret($sk));
         // The AD binds the real row id: a row claiming another id doesn't open.
         $this->expectException(\Kanboard\Plugin\Vault\Crypto\CryptoException::class);
         Wraps::unwrap(['id' => (int) $wrap['id'] + 1] + $wrap, $kek, $pk);
@@ -105,7 +105,7 @@ class EnrolUnlockTest extends Base
         $errors[] = $this->assertVaultError('unlock_failed', fn () => $u->unlock($this->bob, $this->alicePassphrase, self::IP));
         $errors[] = $this->assertVaultError('unlock_failed', fn () => $u->unlock($this->alice, $this->alicePassphrase, self::IP, ['credential_id' => 'x', 'output' => str_repeat("\1", 32)]));
         $this->pdo()->prepare('UPDATE vault_principals SET public_key = ? WHERE user_id = ?')
-            ->execute([base64_encode(sodium_crypto_box_publickey(sodium_crypto_box_keypair())), $this->alice]);
+            ->execute([base64_encode(\Kanboard\Plugin\Vault\Crypto\KeyAlg::generate()[1]), $this->alice]);
         $errors[] = $this->assertVaultError('unlock_failed', fn () => $u->unlock($this->alice, $this->alicePassphrase, self::IP));
         foreach ($errors as $e) {
             $this->assertSame(get_class($errors[0]), get_class($e));
@@ -252,7 +252,7 @@ class EnrolUnlockTest extends Base
         $this->sendCookieBack();
         $sk = $this->session()->secretKey();
         $pk = base64_decode($this->principals()->get($this->alice)['public_key'], true);
-        $this->assertSame($pk, sodium_crypto_box_publickey_from_secretkey($sk));
+        $this->assertSame($pk, \Kanboard\Plugin\Vault\Crypto\KeyAlg::publicFromSecret($sk));
     }
 
     // A wrap below the default KDF parameters is re-derived at the defaults on a successful unlock, in place
@@ -273,7 +273,7 @@ class EnrolUnlockTest extends Base
         $this->assertSame(1, $this->countRows('SELECT COUNT(*) FROM vault_wraps'));
 
         $kek = Kdf::kek(Kdf::argon2id($this->alicePassphrase, base64_decode($after['kdf_salt']), Kdf::DEFAULT_OPS, Kdf::DEFAULT_MEM), 'passphrase');
-        $this->assertSame(sodium_crypto_box_secretkey($keypair), Wraps::unwrap($after, $kek, sodium_crypto_box_publickey($keypair)));
+        $this->assertSame($keypair, Wraps::unwrap($after, $kek, \Kanboard\Plugin\Vault\Crypto\KeyAlg::publicFromSecret($keypair)));
 
         // At the defaults now: the next unlock derives once, with the new parameters.
         $this->argonParams = [];

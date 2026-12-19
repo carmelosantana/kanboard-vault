@@ -8,6 +8,23 @@ use KanboardTests\units\Base;
 // and every endpoint. Kills: the JSON_INVALID_UTF8_SUBSTITUTE / JSON_THROW_ON_ERROR flags dropped.
 class AppTemplateTest extends Base
 {
+    public function testUnsupportedRuntimeWarningIsVisibleInVaultPages(): void
+    {
+        $client = ['csrf' => 'token', 'endpoints' => [], 'messages' => [], 'idle_ms' => 1000];
+        $unsupported = $this->container['template']->render('Vault:vault/app', [
+            'state' => 'locked', 'client' => $client, 'https_ok' => true, 'post_quantum_runtime' => false,
+        ]);
+        $this->assertStringContainsString('data-vault-pq-warning', $unsupported);
+        $this->assertStringContainsString('PHP 8.6', $unsupported);
+        $this->assertStringContainsString('X-Wing', $unsupported);
+
+        $supported = $this->container['template']->render('Vault:vault/app', [
+            'state' => 'unlocked', 'client' => $client, 'https_ok' => true, 'post_quantum_runtime' => true,
+        ]);
+        $this->assertStringNotContainsString('data-vault-pq-warning', $supported);
+        $this->assertStringNotContainsString('PHP 8.6', $supported);
+    }
+
     public function testInvalidUtf8MessageKeepsEndpointsAndMessages(): void
     {
         $html = $this->container['template']->render('Vault:vault/app', [

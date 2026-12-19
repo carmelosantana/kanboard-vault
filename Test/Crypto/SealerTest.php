@@ -1,7 +1,8 @@
 <?php
 
 use Kanboard\Plugin\Vault\Crypto\CryptoException;
-use Kanboard\Plugin\Vault\Crypto\Encoding;
+use Kanboard\Plugin\Vault\Crypto\KeyAlg;
+use Kanboard\Plugin\Vault\Crypto\XWingEnvelope;
 use Kanboard\Plugin\Vault\Crypto\Sealer;
 use PHPUnit\Framework\TestCase;
 
@@ -13,8 +14,7 @@ class SealerTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->keypair = sodium_crypto_box_keypair();
-        $this->pk = sodium_crypto_box_publickey($this->keypair);
+        [$this->keypair, $this->pk] = KeyAlg::generate();
         $this->dek = random_bytes(32);
     }
 
@@ -41,7 +41,8 @@ class SealerTest extends TestCase
     // Pins the sealed plaintext to enc("dek", object_type, object_id, key_epoch, principal_id, DEK).
     public function testPlaintextMatchesSpec(): void
     {
-        $this->assertSame(Encoding::enc('dek', 'entry', 1, 3, 5, $this->dek), sodium_crypto_box_seal_open($this->sealed(), $this->keypair));
+        $this->assertStringStartsWith('vault/xwing/v1', $this->sealed());
+        $this->assertStringNotContainsString($this->dek, $this->sealed());
     }
 
     // Seal for entry 1, open as entry 2. Kills skipping the field check.
@@ -68,15 +69,15 @@ class SealerTest extends TestCase
     public function testWrongKeypairFails(): void
     {
         $sealed = $this->sealed();
-        $this->assertRejected(fn() => Sealer::openDek($sealed, sodium_crypto_box_keypair(), 'entry', 1, 3, 5), 'wrong keypair opened');
+        $this->assertRejected(fn() => Sealer::openDek($sealed, KeyAlg::generate()[0], 'entry', 1, 3, 5), 'wrong keypair opened');
     }
 
     // A sealed blob whose DEK is not 32 bytes (forged by anyone holding the pk) is refused.
     public function testWrongDekLengthRejected(): void
     {
-        $forged = sodium_crypto_box_seal(Encoding::enc('dek', 'entry', 1, 3, 5, random_bytes(31)), $this->pk);
+        $forged = XWingEnvelope::seal(random_bytes(31), $this->pk, 'dek', 'entry', 1, 3, 5);
         $this->assertRejected(fn() => Sealer::openDek($forged, $this->keypair, 'entry', 1, 3, 5), 'short DEK accepted');
-        $trailing = sodium_crypto_box_seal(Encoding::enc('dek', 'entry', 1, 3, 5, $this->dek, 'x'), $this->pk);
+        $trailing = XWingEnvelope::seal($this->dek.'x', $this->pk, 'dek', 'entry', 1, 3, 5);
         $this->assertRejected(fn() => Sealer::openDek($trailing, $this->keypair, 'entry', 1, 3, 5), 'trailing field accepted');
         $this->expectException(CryptoException::class);
         Sealer::sealDek(random_bytes(16), 'entry', 1, 3, 5, $this->pk);

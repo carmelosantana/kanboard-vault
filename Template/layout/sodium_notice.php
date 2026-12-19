@@ -1,3 +1,1 @@
-<?php if ($this->user->isAdmin()): ?>
-<p class="alert alert-error"><?= t('Vault is disabled: PHP is missing the sodium extension (sodium_crypto_pwhash). Install %s (or your system\'s PHP sodium package) and reload.', 'php'.PHP_MAJOR_VERSION.PHP_MINOR_VERSION.'-sodium') ?></p>
-<?php endif ?>
+<small class="vault-crypto-warning" role="status"><?= t('Vault is unavailable here: X-Wing needs PHP 8.6 and libsodium 1.0.22 or later.') ?></small>

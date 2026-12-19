@@ -1,6 +1,7 @@
 <?php
 namespace Kanboard\Plugin\Vault\Model;
 
+use Kanboard\Plugin\Vault\Crypto\KeyAlg;
 use Closure;
 use Kanboard\Core\Base;
 use Kanboard\Plugin\Vault\Crypto\CryptoException;
@@ -474,14 +475,13 @@ class AgentVault extends Base
     // Spec, Enrolment, inside the caller's exclusive transaction.
     private function createPrincipal(VaultDb $db, int $ownerId, int $agentId, #[\SensitiveParameter] string $vaultKey): void
     {
-        $keypair = sodium_crypto_box_keypair();
-        $sk = sodium_crypto_box_secretkey($keypair);
+        [$sk, $pk] = KeyAlg::generate();
         try {
             PrincipalModel::assertIdentity('agent', $agentId, $agentId);
             $db->insert('vault_principals', [
                 'user_id' => $agentId,
                 'kind' => 'agent',
-                'public_key' => base64_encode(sodium_crypto_box_publickey($keypair)),
+                'public_key' => base64_encode($pk),
                 'key_gen' => 1,
                 'state' => 'active',
                 'created_at' => $this->now(),
@@ -491,7 +491,6 @@ class AgentVault extends Base
             $this->insertWrap($db, $agentId, 1, $sk, $vaultKey);
             $this->ensureAgentGroup($db, $ownerId, $agentId, $sk);
         } finally {
-            sodium_memzero($keypair);
             sodium_memzero($sk);
         }
     }
@@ -502,14 +501,13 @@ class AgentVault extends Base
     private function replaceKeys(VaultDb $db, int $ownerId, int $agentId, #[\SensitiveParameter] string $ownerSk, #[\SensitiveParameter] string $vaultKey): array
     {
         $gen = (int) $db->fetchOne('SELECT key_gen FROM vault_principals WHERE user_id = ?', [$agentId])['key_gen'] + 1;
-        $keypair = sodium_crypto_box_keypair();
-        $sk = sodium_crypto_box_secretkey($keypair);
+        [$sk, $pk] = KeyAlg::generate();
         try {
             // 1. The new keypair and wrap. From here the principal is an agent (a human principal is converted, T14).
             PrincipalModel::assertIdentity('agent', $agentId, $agentId);
             $db->execute(
                 "UPDATE vault_principals SET kind = 'agent', public_key = ?, key_gen = ?, state = 'active', live_user_id = ?, rotate_requested = 0 WHERE user_id = ?",
-                [base64_encode(sodium_crypto_box_publickey($keypair)), $gen, $agentId, $agentId]
+                [base64_encode($pk), $gen, $agentId, $agentId]
             );
             $db->execute('DELETE FROM vault_rotations WHERE user_id = ?', [$agentId]);
             $wrapId = $this->insertWrap($db, $agentId, $gen, $sk, $vaultKey);
@@ -580,7 +578,6 @@ class AgentVault extends Base
             $this->audit()->record('rotate', ['actor_user_id' => $agentId, 'count' => $rekeyed]);
             return array_keys($notify);
         } finally {
-            sodium_memzero($keypair);
             sodium_memzero($sk);
         }
     }

@@ -1,0 +1,18 @@
+# Browser gate runtime: Kanboard plus the X-Wing-capable PHP 8.6 build.
+FROM php:8.6-cli-alpine@sha256:d233e7d29ceec08025f014a2c3ca72b05447efd979e4e52d2d51731fc629adb5
+RUN apk add --no-cache oniguruma=6.9.10-r0 oniguruma-dev=6.9.10-r0 libpng=1.6.59-r0 libpng-dev=1.6.59-r0 \
+ && docker-php-ext-install -j2 mbstring gd \
+ && apk del --no-cache oniguruma-dev libpng-dev \
+ && addgroup -S nginx \
+ && adduser -S -G nginx nginx
+COPY --chown=nginx:nginx . /var/www/app
+RUN printf '%s\n' '<?php' \
+  '$path = parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH);' \
+  'if (is_file(__DIR__ . $path)) return false;' \
+  '$_SERVER["SCRIPT_NAME"] = "/index.php";' \
+  '$_SERVER["PHP_SELF"] = "/index.php";' \
+  'require __DIR__ . "/index.php";' > /var/www/app/pq-router.php
+WORKDIR /var/www/app
+USER nginx
+EXPOSE 8000
+CMD ["php", "-d", "display_errors=0", "-S", "0.0.0.0:8000", "-t", "/var/www/app", "/var/www/app/pq-router.php"]

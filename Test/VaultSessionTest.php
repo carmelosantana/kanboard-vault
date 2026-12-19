@@ -21,7 +21,7 @@ class VaultSessionTest extends Base
         parent::setUp();
         $this->setUpVault();
         $this->loginAs($this->alice);
-        $this->sk = sodium_crypto_box_secretkey(sodium_crypto_box_keypair());
+        $this->sk = \Kanboard\Plugin\Vault\Crypto\KeyAlg::generate()[0];
     }
 
     protected function tearDown(): void

@@ -1,6 +1,7 @@
 <?php
 namespace Kanboard\Plugin\Vault\Model;
 
+use Kanboard\Plugin\Vault\Crypto\KeyAlg;
 use Closure;
 use Kanboard\Core\Base;
 use Kanboard\Plugin\Vault\Crypto\Sealer;
@@ -60,9 +61,7 @@ class ServerPrincipal extends Base
             if ($this->isOnIn($db)) {
                 return;
             }
-            $keypair = sodium_crypto_box_keypair();
-            $sk = sodium_crypto_box_secretkey($keypair);
-            $pk = sodium_crypto_box_publickey($keypair);
+            [$sk, $pk] = KeyAlg::generate();
             $macKey = random_bytes(Sealer::FIELD_MAC_KEY_BYTES);
             try {
                 PrincipalModel::assertIdentity('server', self::ID, null);
@@ -79,7 +78,6 @@ class ServerPrincipal extends Base
                 $db->execute('UPDATE vault_meta SET server_field_mac_sealed = ? WHERE id = 1', [base64_encode(Sealer::sealFieldMacKey($macKey, self::ID, $pk))]);
                 AuditModel::of($this->container, $this->clock)->record('policy_change', ['actor_user_id' => $adminId]);
             } finally {
-                sodium_memzero($keypair);
                 sodium_memzero($sk);
                 sodium_memzero($macKey);
             }
