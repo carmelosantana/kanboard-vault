@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.0.1 — 2026-12-20
+
+- Test the disabled state on PHP 8.4 and 8.5 and run the full suite on PHP 8.6. Vault still requires PHP 8.6 and X-Wing support.
+- No change to plugin behavior.
+
 ## 2.0.0 — 2026-12-19
 
 - Replace X25519 recipient seals with X-Wing (ML-KEM-768 + X25519) KEM envelopes for entries, groups, org recovery, Server access and share labels. PHP 8.6 with libsodium 1.0.22 or later is required.
