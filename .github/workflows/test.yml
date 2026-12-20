@@ -1,4 +1,4 @@
-# Run Vault's full suite with its required X-Wing PHP 8.6 runtime.
+# Verify the unsupported-runtime notice on older PHP and run the full suite on X-Wing.
 name: test
 on:
   pull_request:
@@ -11,6 +11,10 @@ jobs:
   phpunit:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.4', '8.5', '8.6']
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -24,12 +28,20 @@ jobs:
           persist-credentials: false
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
-          php-version: '8.6'
+          php-version: ${{ matrix.php }}
+          extensions: pdo_sqlite, gd, mbstring, sodium
           coverage: none
           tools: composer:2.11.4@sha256:564e8ef1c09f08d3e3244b652e61379ee5153a8ea014debce0490ac9f81ec8de, phpunit:11.5.58
       - name: Install Kanboard test dependencies
-        run: composer install -d kanboard --no-interaction --no-progress --prefer-dist
+        run: composer install -d kanboard --no-plugins --no-scripts --no-interaction --no-progress --prefer-dist
+      - name: Verify Vault stays disabled without X-Wing
+        if: matrix.php != '8.6'
+        working-directory: kanboard
+        run: |
+          php -r 'require "../Vault/Crypto/PostQuantumRuntime.php"; exit(Kanboard\Plugin\Vault\Crypto\PostQuantumRuntime::available() ? 1 : 0);'
+          phpunit --bootstrap ../Vault/Test/post-quantum/bootstrap.php --no-configuration ../Vault/Test/SodiumGateTest.php
       - name: PHPUnit on X-Wing runtime
+        if: matrix.php == '8.6'
         env:
           KB_SOURCE: ${{ github.workspace }}/kanboard
           PHPUNIT_PHAR: ${{ runner.temp }}/vault-phpunit.phar
