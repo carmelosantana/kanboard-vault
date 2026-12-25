@@ -353,6 +353,13 @@
 }
 
 .vault-fingerprint,
+/* Two buttons with opposite answers must not touch. */
+.vault-device form + form,
+.vault-device details + form,
+[data-vault-pair-panel] {
+    margin-top: .75rem;
+}
+
 .vault-pair-link {
     font-family: var(--font-mono, monospace);
     overflow-wrap: anywhere;
