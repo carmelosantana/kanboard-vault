@@ -531,4 +531,25 @@ class DeviceVaultTest extends Base
         $this->grants()->revoke($this->alice, 'group', $this->work, $this->bob, $this->aliceSk());
         $this->assertSame('still here', $this->openAs($d, 'entry', $this->devices()->entries($d['id'], [$x])['entries'][0])['password']);
     }
+
+    // A request that was let in before an administrator turned devices off must not finish its work after that.
+    public function testTurningDevicesOffStopsARequestThatWasLetIn(): void
+    {
+        $x = $this->add($this->work, 'x', 'original');
+        $d = $this->pair([$this->work => 'write']);
+        $id = $this->devices()->authenticate($d['header'], self::IP);
+        $this->settings()->set('vault_devices_enabled', 0, self::ADMIN);
+        foreach ([
+            'manifest' => fn () => $this->devices()->manifest($id, null),
+            'entries' => fn () => $this->devices()->entries($id, [$x]),
+            'create' => fn () => $this->devices()->create($id, $this->work, [['uuid' => str_repeat('ab', 16), 'payload' => ['title' => 'late']]]),
+            'createGroup' => fn () => $this->devices()->createGroup($id, str_repeat('ab', 16), $this->work, ['name' => 'late']),
+            'update' => fn () => $this->devices()->update($id, $x, 1, $this->work, ['title' => 'x', 'password' => 'late']),
+            'delete' => fn () => $this->devices()->delete($id, $x, 1),
+        ] as $late) {
+            $this->assertVaultError('devices_off', $late);
+        }
+        $this->assertSame('original', $this->store()->readEntry($this->alice, $x, $this->aliceSk())['payload']['password']);
+        $this->devices()->revoke($this->alice, $id, null); // removing one always works
+    }
 }

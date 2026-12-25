@@ -66,10 +66,10 @@ class DeviceVault extends Base
     /** @return array{code:string, expires_at:int} */
     public function startPairing(int $userId): array
     {
-        $this->requireOn();
         $code = self::b64u(random_bytes(32));
         $expires = $this->now() + self::CODE_TTL;
         $this->lock()->exclusive(function () use ($userId, $code, $expires): void {
+            $this->requireOn();
             $db = $this->vdb();
             if (! $this->isPerson($db, $userId)) {
                 throw new VaultException('not_enrolled');
@@ -123,8 +123,8 @@ class DeviceVault extends Base
     /** @param array<int,string> $groups group id => 'read' or 'write' */
     public function approve(int $ownerId, int $deviceId, string $keyHash, array $groups, #[\SensitiveParameter] string $ownerSk): void
     {
-        $this->requireOn();
         $this->lock()->exclusive(function () use ($ownerId, $deviceId, $keyHash, $groups, $ownerSk): void {
+            $this->requireOn();
             $db = $this->vdb();
             $d = $db->fetchOne("SELECT * FROM vault_devices WHERE id = ? AND owner_id = ? AND state = 'pending'", [$deviceId, $ownerId]);
             if ($d === null || $this->pendingEnded($d)) {
@@ -146,8 +146,8 @@ class DeviceVault extends Base
     /** @param array<int,string> $groups */
     public function setGroups(int $ownerId, int $deviceId, array $groups, #[\SensitiveParameter] string $ownerSk): void
     {
-        $this->requireOn();
         $this->lock()->exclusive(function () use ($ownerId, $deviceId, $groups, $ownerSk): void {
+            $this->requireOn();
             $db = $this->vdb();
             if ($db->fetchOne("SELECT id FROM vault_devices WHERE id = ? AND owner_id = ? AND state = 'active'", [$deviceId, $ownerId]) === null) {
                 throw new VaultException('not_found');
@@ -199,6 +199,7 @@ class DeviceVault extends Base
         }
         $now = $this->now();
         $id = $this->lock()->exclusive(function () use ($code, $name, $pk, $tokenHash, $now): int {
+            $this->requireOn();
             $db = $this->vdb();
             $c = $db->fetchOne('SELECT id, user_id FROM vault_challenges WHERE purpose = ? AND challenge_hash = ? AND expires_at > ?', [self::PURPOSE, self::hash($code), $now]);
             if ($c === null || ! $this->isPerson($db, (int) $c['user_id'])) {
@@ -554,9 +555,10 @@ class DeviceVault extends Base
         return $gone === null ? null : ['status' => 'deleted'];
     }
 
-    // The active device of an active person, or bad_device.
+    // The active device of an active person, or bad_device. Inside the lock, so nothing goes on after devices are turned off.
     private function device(VaultDb $db, int $deviceId): array
     {
+        $this->requireOn();
         $d = $db->fetchOne("SELECT * FROM vault_devices WHERE id = ? AND state = 'active'", [$deviceId]);
         if ($d === null || ! $this->isPerson($db, (int) $d['owner_id'])) {
             throw new VaultException('bad_device');
