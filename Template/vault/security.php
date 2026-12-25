@@ -41,6 +41,11 @@
     <p><?= t('Add security keys so unlocking needs your passphrase and a key. With keys, change your passphrase or rotate your keys on the hardware key page.') ?> <?= $this->url->link(t('Manage hardware keys'), 'HardwareKeyController', 'index', ['plugin' => 'Vault'], false, '', '', false, '', false) ?></p>
 </section>
 
+<section class="vault-card vault-section" data-vault-devices-note>
+    <h3><?= t('Paired devices') ?></h3>
+    <p><?= t('A paired device keeps its access when you change your passphrase or rotate your keys. Remove a device you no longer use.') ?> <?= $this->url->link(t('Manage paired devices'), 'VaultDeviceController', 'index', ['plugin' => 'Vault'], false, '', '', false, '', false) ?></p>
+</section>
+
 <section class="vault-card vault-section">
     <h3><?= t('Change passphrase') ?></h3>
     <p><?= t('Your vault gets a new key and is re-encrypted. Backups taken before the change still open with the old passphrase.') ?></p>

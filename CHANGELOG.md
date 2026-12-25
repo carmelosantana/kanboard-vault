@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Paired devices: PowerBank Keys on a person's computer can keep chosen groups in step with their vault while the vault
+  stays locked. Off until an administrator turns it on. Pairing needs the vault passphrase, and a hardware-key touch for
+  people who use hardware keys. A device can be removed without unlocking.
+- Schema v8 adds `vault_devices`, `vault_device_groups`, `vault_device_keys` and `vault_device_tombstones`, a random
+  `uuid` on entries and groups, and `vault_audit.device_id`. It changes no existing column and runs on upgrade.
+
 ## 2.0.1 — 2026-12-20
 
 - Test the disabled state on PHP 8.4 and 8.5 and run the full suite on PHP 8.6. Vault still requires PHP 8.6 and X-Wing support.

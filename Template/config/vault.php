@@ -113,6 +113,16 @@ $fieldError = t('Enter a valid value.');
                         <p data-part="error" id="vault-s-expiry-error"<?= $bad ? '' : ' hidden' ?>><?= $bad ? $fieldError : '' ?></p>
                     </div>
                 </div>
+                <?php $bad = $invalid('vault_devices_enabled'); ?>
+                <div data-slot="setting" data-kind="toggle">
+                    <label for="vault-s-devices"><?= t('Paired devices') ?></label>
+                    <p class="form-help" data-part="desc" id="vault-s-devices-desc"><?= t('Let people pair PowerBank Keys with their own vault. A paired device reads and changes the groups its owner chose without unlocking the vault, and without a hardware key after pairing. Turning this off stops every device at once and keeps the pairings.') ?></p>
+                    <div data-part="control">
+                        <input type="hidden" name="vault_devices_enabled" value="0">
+                        <input type="checkbox" role="switch" data-slot="switch" id="vault-s-devices" name="vault_devices_enabled" value="1" aria-describedby="vault-s-devices-desc<?= $bad ? ' vault-s-devices-error' : '' ?>"<?= $bad ? ' aria-invalid="true"' : '' ?><?= $vault['vault_devices_enabled'] ? ' checked' : '' ?>>
+                        <p data-part="error" id="vault-s-devices-error"<?= $bad ? '' : ' hidden' ?>><?= $bad ? $fieldError : '' ?></p>
+                    </div>
+                </div>
                 <?php foreach ($limits as $field => [$id, $label, $description, $unit, $max]): ?>
                     <?php $bad = $invalid($field); ?>
                     <div data-slot="setting" data-width="xs">

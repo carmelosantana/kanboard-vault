@@ -411,7 +411,7 @@ class RecoveryService extends Base
         ]);
     }
 
-    // Inside the caller's exclusive transaction: hardware keys and every session go, and the rotation starts with
+    // Inside the caller's exclusive transaction: hardware keys, paired devices and every session go, and the rotation starts with
     // the new passphrase as the only surviving factor (start deletes every old wrap). Each removed hardware key is
     // an hw_key_remove row ($context: the caller's actor_kind and via). Returns sk2.
     private function replaceFactors(VaultDb $db, int $userId, #[\SensitiveParameter] string $sk1, #[\SensitiveParameter] string $kek, string $salt, array $context): string
@@ -421,6 +421,7 @@ class RecoveryService extends Base
             ($this->audit)('hw_key_remove', ['actor_user_id' => $userId] + $context);
         }
         $db->execute('DELETE FROM vault_sessions WHERE user_id = ?', [$userId]);
+        (new DeviceKeys($this->container, $this->clock))->revokeAll($db, $userId, $context);
         return $this->rotation()->start($userId, $sk1, [self::passphraseFactor($kek, $salt)]);
     }
 

@@ -1,6 +1,7 @@
 <?php
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/Support/ServerFixture.php';
+require_once __DIR__.'/Support/DeviceFixture.php';
 
 use Kanboard\Core\Log\File;
 use Kanboard\Core\Log\Logger;
@@ -27,6 +28,7 @@ use KanboardTests\units\Base;
 class LogHygieneTest extends Base
 {
     use ServerFixture;
+    use DeviceFixture;
 
     private string $kbLog;
     private string $phpLog;
@@ -96,7 +98,7 @@ class LogHygieneTest extends Base
 
         $audit = json_encode($this->auditRows(), JSON_THROW_ON_ERROR);
         $this->assertGreaterThan(20, count($this->auditRows()), 'the run audited its actions');
-        $this->assertCount(4, $this->mails, 'the failure notice, the share-reveal notice, the org recovery notice and the Server first-read notice');
+        $this->assertCount(5, $this->mails, 'the failure notice, the paired-device notice, the share-reveal notice, the org recovery notice and the Server first-read notice');
         $haystacks = ['Kanboard log' => $kb, 'PHP error log' => $php, 'vault_audit' => $audit, 'emails' => implode("\n", $this->mails)];
         $needles = array_merge(Fixtures::SECRETS, $this->generated);
         $this->assertGreaterThan(count(Fixtures::SECRETS), count($needles));
@@ -128,6 +130,14 @@ class LogHygieneTest extends Base
         $e = $s->createEntry($this->alice, $g, Fixtures::fullEntry());
         $unshared = $s->createEntry($this->alice, $g, Fixtures::fullEntry());
         $this->grants()->grantServer($this->alice, $e, ['CveHunter'], ['password', Fixtures::FIELD_NAME], null, 1, $aliceSk);
+        // A paired device: its code, token and key never rest in Vault, and what it writes is sealed like the rest.
+        $this->settings()->set('vault_devices_enabled', 1, self::ADMIN);
+        $code = $this->devices()->startPairing($this->alice)['code'];
+        $device = $this->claim($code);
+        array_push($this->generated, $code, $device['token'], $device['sk']);
+        $this->devices()->approve($this->alice, $device['id'], $device['key_hash'], [$g => 'write'], $aliceSk);
+        $this->devices()->create($device['id'], $g, [['uuid' => bin2hex(random_bytes(16)), 'payload' => Fixtures::fullEntry()]]);
+        $this->devices()->authenticate($device['header'], self::IP);
         $bobSk = $this->skFor($this->bob, Fixtures::BOB_PASSPHRASE);
         $bobEntry = $s->createEntry($this->bob, $s->createGroup($this->bob, null, ['name' => 'bob group']), Fixtures::fullEntry());
         $this->grants()->grantServer($this->bob, $bobEntry, ['CveHunter'], ['password'], null, null, $bobSk);

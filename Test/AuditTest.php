@@ -80,7 +80,7 @@ class AuditTest extends Base
             'hw_key_remove' => ['actor_user_id'], 'recovery_code_create' => ['actor_user_id'],
             'unlock' => $sessionCols, 'unlock_failed' => $sessionCols, 'recovery_used' => $sessionCols, 'hw_signcount' => $sessionCols,
             'read' => ['actor_user_id', 'object_type', 'object_id', 'ip_trunc'],
-            'create' => $objectCols, 'update' => $objectCols, 'delete' => $objectCols, 'rekey' => $objectCols,
+            'create' => [...$objectCols, 'device_id'], 'update' => [...$objectCols, 'device_id'], 'delete' => [...$objectCols, 'device_id'], 'rekey' => $objectCols,
             'grant' => [...$objectCols, 'target_user_id'], 'revoke' => [...$objectCols, 'target_user_id'],
             'rotate' => ['actor_user_id', 'count'], 'import' => ['actor_user_id', 'count'], 'export' => ['actor_user_id', 'count'],
             'share_create' => ['actor_user_id', 'share_hash'], 'share_revoke' => ['actor_user_id', 'share_hash'],
@@ -88,6 +88,9 @@ class AuditTest extends Base
             'share_expire' => ['target_user_id', 'share_hash'],
             'rate_limited' => ['target_user_id', 'ip_trunc', 'count'],
             'bad_vault_key' => ['actor_user_id', 'ip_trunc'],
+            // Paired devices.
+            'device_add' => ['actor_user_id', 'device_id'], 'device_change' => ['actor_user_id', 'device_id'], 'device_revoke' => ['actor_user_id', 'device_id'],
+            'device_sync' => ['actor_user_id', 'device_id', 'count'], 'bad_device_token' => ['target_user_id', 'device_id', 'ip_trunc'],
             'org_recovery' => ['target_user_id'],
             'policy_change' => ['actor_user_id'],
             // R37 (spec addendum at T25): an integrity fault the rotation sweep keeps, operator-visible.
@@ -122,8 +125,9 @@ class AuditTest extends Base
         };
         $this->assertSame($norm($expected), $norm(AuditModel::ALLOW));
         // The spec's Actions table lists these 27, plus integrity_error (R37), unlock_refused (R72) and enroll_refused,
-        // plus the spec's Server and orphan actions and their denied variants (11) and six Server target and write actions.
-        $this->assertCount(47, AuditModel::ALLOW);
+        // plus the spec's Server and orphan actions and their denied variants (11) and six Server target and write actions,
+        // and five for paired devices.
+        $this->assertCount(52, AuditModel::ALLOW);
     }
 
     public static function actions(): array

@@ -176,6 +176,41 @@ Refusals come back as `{ok: false, reason}`: `not_agent`, `bad_vault_key`, `rate
 `agents_unavailable`, `payload_invalid`, `payload_too_large`, or `error` for an unexpected failure (logged by class
 only).
 
+## Paired devices
+
+A person can pair PowerBank Keys, the KeePass-compatible desktop app, with their own vault and keep chosen groups in
+step without unlocking Vault each time. An administrator turns this on under **Settings → Vault → Paired devices**. It
+is off by default. [docs/security.md](docs/security.md#paired-devices) says what a paired device can and can't do.
+
+1. In **Vault → Devices**, get a pairing link and paste it into PowerBank Keys. It works once, for 10 minutes.
+2. Reload the page. Check that both show the same code, choose the groups, and enter your vault passphrase.
+3. Remove a lost device on the same page. You don't need to unlock Vault for that. It keeps what it already
+   downloaded, so change the passwords you think are exposed.
+
+### The device API
+
+`POST <Kanboard>/?controller=VaultDeviceApiController&action=<action>&plugin=Vault` over HTTPS with a JSON body and the
+header `X-Kanboard-Vault-Device: <device id>.<token>`. Don't follow redirects: they would carry the token.
+
+| Action | Body | Answer |
+|---|---|---|
+| `claim` (no header) | `code`, `name`, `public_key`, `token_hash` | `device_id`, `fingerprint`, `expires_at` |
+| `manifest` | `cursor` or null | `changed`, `cursor`, and when changed `owner_id`, `groups`, `entries`, `tombstones` |
+| `entries` | `ids`, at most 100 | `entries`, `missing`, `remaining` |
+| `create` | `group_id`, `entries` of `uuid` and `payload`, at most 100 | `results`: `created`, `exists` or `deleted` for each |
+| `createGroup` | `uuid`, `parent_id`, `payload` | `status`, `id` |
+| `update` | `id`, `expected_version`, `group_id`, `payload` | `version`, `key_epoch` |
+| `delete` | `id`, `expected_version` | `ok` |
+
+- Groups and entries come back as Vault stores them, with `sealed_dek`: the object's key in an X-Wing envelope with the
+  context `("devdek", type, id, key_epoch, device_id)`.
+- `create`, `createGroup` and `delete` are safe to repeat. After a lost answer to `update`, a repeat gets `conflict`:
+  read the entry again and compare.
+- An entry that is gone without a tombstone was moved out of the device's groups, not deleted.
+- A refusal is `{"ok": false, "reason": "…"}`: `bad_device`, `device_pending`, `devices_off`, `https_required`,
+  `not_found`, `read_only`, `human_only`, `conflict` (with `version`), `uuid_conflict`, `payload_invalid`,
+  `payload_too_large`, `too_many`, `rate_limited` (with `Retry-After`), `bad_code`, `device_limit` or `failed`.
+
 ## MCP tools
 
 With **McpServer** 0.7.0 or later, an MCP client gets two read-only tools. Read-only tokens may call both. Vault works the

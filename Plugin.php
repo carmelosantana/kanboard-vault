@@ -11,6 +11,7 @@ use Kanboard\Plugin\Vault\Console\OrgRecoverCommand;
 use Kanboard\Plugin\Vault\Console\PurgeCommand;
 use Kanboard\Plugin\Vault\Crypto\PostQuantumRuntime;
 use Kanboard\Plugin\Vault\Model\AuditModel;
+use Kanboard\Plugin\Vault\Model\DeviceVault;
 use Kanboard\Plugin\Vault\Model\FileKeyProvider;
 use Kanboard\Plugin\Vault\Model\GrantModel;
 use Kanboard\Plugin\Vault\Model\HardwareKeys;
@@ -58,6 +59,7 @@ class Plugin extends Base
         $this->container['vaultRecovery'] = static fn ($c): RecoveryService => new RecoveryService($c);
         $this->container['vaultShares'] = static fn ($c): ShareModel => new ShareModel($c);
         $this->container['vaultHardwareKeys'] = static fn ($c): HardwareKeys => new HardwareKeys($c);
+        $this->container['vaultDevices'] = static fn ($c): DeviceVault => new DeviceVault($c);
         $this->container['vaultImporter'] = static fn ($c): Importer => new Importer($c);
         // The Server principal (spec amendment): its key file (VAULT_SERVER_KEY_FILE, a path), the provider that opens
         // what is sealed to it, and on/off.
@@ -112,6 +114,13 @@ class Plugin extends Base
         foreach (['enrol', 'reenrol', 'cap'] as $action) {
             $this->route->addRoute('vault/agents/'.$action, 'VaultAgentController', $action, 'Vault');
         }
+        // Paired devices: the owner's page, and the API the devices themselves call. A device has no Kanboard login, so the
+        // API is open here and checks the device's own token on every action (VaultDeviceApiController).
+        $this->route->addRoute('vault/devices', 'VaultDeviceController', 'index', 'Vault');
+        foreach (['start' => 'start', 'approve' => 'approve', 'groups' => 'groupsSave', 'revoke' => 'revoke'] as $path => $action) {
+            $this->route->addRoute('vault/devices/'.$path, 'VaultDeviceController', $action, 'Vault');
+        }
+        $this->applicationAccessMap->add('VaultDeviceApiController', '*', Role::APP_PUBLIC);
         // One-time shares (spec: One-time shares). Only the page and Reveal are open to anyone with the link; they have
         // no route, so the link keeps the spec's ?controller=VaultShareController&action=show&plugin=Vault&id= form.
         // Creating, listing and revoking links need a login (the default APP_USER) and an unlocked vault.

@@ -1,6 +1,7 @@
 <?php
 require_once 'tests/units/Base.php';
 require_once __DIR__.'/Support/AgentFixture.php';
+require_once __DIR__.'/Support/DeviceFixture.php';
 
 use Kanboard\Plugin\Vault\Model\HardwareKeys;
 use Kanboard\Plugin\Vault\Model\Importer;
@@ -31,6 +32,7 @@ use PicoDb\Database;
 class BackupTheftTest extends Base
 {
     use AgentFixture;
+    use DeviceFixture;
 
     private string $dbPath;
     /** @var list<string> secrets generated during the run */
@@ -120,6 +122,15 @@ class BackupTheftTest extends Base
         $this->generated[] = $bobSk;
         $this->assertSame(Fixtures::UPDATED_PASSWORD, $s->readField($this->bob, $entry, 'password', $bobSk));
         $s->createEntry($this->bob, $nested, ['title' => Fixtures::ENTRY_TITLE.'-bob', 'password' => Fixtures::ENTRY_PASSWORD]);
+
+        // A paired device: its code, token and key never rest in Vault, and what it writes is sealed like the rest.
+        $this->settings()->set('vault_devices_enabled', 1, self::ADMIN);
+        $code = $this->devices()->startPairing($this->alice)['code'];
+        $device = $this->claim($code);
+        array_push($this->generated, $code, $device['token'], $device['sk']);
+        $this->devices()->approve($this->alice, $device['id'], $device['key_hash'], [$top => 'write'], $sk);
+        $this->devices()->create($device['id'], $top, [['uuid' => bin2hex(random_bytes(16)), 'payload' => Fixtures::fullEntry()]]);
+        $this->devices()->authenticate($device['header'], self::IP);
 
         // An agent: enrolled, given a read grant, writing its own entry.
         $agentKey = $this->enrolDave();

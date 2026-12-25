@@ -59,6 +59,21 @@ class DocsTest extends Base
         }
     }
 
+    // Every action and refusal of the device API is in the README. Kills: one added without a word.
+    public function testReadmeDocumentsTheDeviceApi(): void
+    {
+        $api = self::section(self::doc('README.md'), '### The device API');
+        foreach ((new ReflectionClass(\Kanboard\Plugin\Vault\Controller\VaultDeviceApiController::class))->getMethods(ReflectionMethod::IS_PUBLIC) as $m) {
+            if ($m->class === \Kanboard\Plugin\Vault\Controller\VaultDeviceApiController::class) {
+                $this->assertStringContainsString('| `'.$m->name.'`', $api, $m->name);
+            }
+        }
+        preg_match_all("/new VaultException\\('(\w+)'\\)/", self::doc('Model/DeviceVault.php').self::doc('Controller/VaultDeviceApiController.php'), $m);
+        foreach (array_diff(array_unique($m[1]), ['device_changed', 'not_enrolled']) as $reason) { // the last two are the page's
+            $this->assertStringContainsString('`'.$reason.'`', $api, $reason);
+        }
+    }
+
     public function testReadmeDocumentsServerSharing(): void
     {
         $server = self::section(self::doc('README.md'), '## Server sharing');
@@ -96,7 +111,7 @@ class DocsTest extends Base
         // item deleted from the list.
         foreach (['consumer names', 'field names', 'rates', 'read times', 'correlation ids', 'refusal reasons and counts',
             'key epochs of claimed orphans', 'old and new owner ids', 'entry versions', 'job refs', 'actor ids', 'target user ids',
-            'object types and ids', 'one-time-link id hashes', 'truncated ips', 'browser and os family', 'actor kind', 'channel'] as $item) {
+            'object types and ids', 'one-time-link id hashes', 'truncated ips', 'browser and os family', 'actor kind', 'channel', 'device id'] as $item) {
             $this->assertStringContainsString($item, $leakage, $item);
         }
     }

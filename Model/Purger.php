@@ -97,6 +97,7 @@ class Purger extends Base
             $swept = 0;
             foreach ($rows as $r) {
                 $principalId = (int) $r['user_id'];
+                (new DeviceKeys($this->container, static fn (): int => $now))->forget($db, $principalId);
                 $targets->revokeOwnedBy($db, $principalId);
                 if ($r['state'] === 'orphaned') {
                     if ($db->fetchOne('SELECT id FROM vault_entries WHERE owner_id = ? LIMIT 1', [$principalId]) === null) {
@@ -215,7 +216,7 @@ class Purger extends Base
                 $grants->removeSource((int) $g['id']);
             }
             $n = count($orphans);
-            foreach (['vault_keys', 'vault_rekey_queue'] as $table) {
+            foreach (['vault_keys', 'vault_device_keys', 'vault_rekey_queue'] as $table) {
                 $n += $db->execute(
                     'DELETE FROM '.$table." WHERE NOT ((object_type = 'entry' AND object_id IN (SELECT id FROM vault_entries))"
                     ." OR (object_type = 'group' AND object_id IN (SELECT id FROM vault_groups)))"
@@ -225,7 +226,7 @@ class Purger extends Base
         });
     }
 
-    /** @return array{sessions:int,challenges:int,reservations:int} */
+    /** @return array{sessions:int,devices:int,challenges:int,reservations:int} */
     private function expiredRows(int $now): array
     {
         return $this->lock()->exclusive(function () use ($now): array {
@@ -237,6 +238,7 @@ class Purger extends Base
                     'DELETE FROM vault_sessions WHERE idle_expires_at <= ? OR abs_expires_at <= ? OR user_id IN (SELECT id FROM users WHERE is_active <> ?)',
                     [$now, $now, 1]
                 ),
+                'devices' => (new DeviceKeys($this->container, static fn (): int => $now))->purge($db),
                 'challenges' => $db->execute('DELETE FROM vault_challenges WHERE expires_at <= ?', [$now]),
                 'reservations' => $db->execute('DELETE FROM vault_share_reservations WHERE expires_at <= ?', [$now]),
             ];

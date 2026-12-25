@@ -58,6 +58,19 @@ final class VaultFailure
         'hw_assertion_required' => [403, 'hw_assertion_required'],
         // Server sharing (spec amendment): a Server grant while Server is off.
         'server_off' => [409, 'server_off'],
+        // Paired devices (DeviceVault). bad_device is one answer for an unknown, expired or revoked device and for a wrong
+        // token; not_found is one answer for an object that is missing and one the device was not given.
+        'devices_off' => [403, 'devices_off'],
+        'bad_code' => [404, 'bad_code'],
+        'bad_device' => [401, 'bad_device'],
+        'device_pending' => [403, 'device_pending'],
+        'device_groups_needed' => [422, 'device_groups_needed'],
+        'device_limit' => [409, 'device_limit'],
+        'device_changed' => [409, 'device_changed'],
+        'read_only' => [403, 'read_only'],
+        'human_only' => [403, 'human_only'],
+        'uuid_conflict' => [409, 'uuid_conflict'],
+        'too_many' => [400, 'too_many'],
     ];
 
     /** @return array{0:int,1:string} [status, reason] */

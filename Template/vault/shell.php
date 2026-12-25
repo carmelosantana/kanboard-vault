@@ -8,6 +8,9 @@
         <li><a class="btn" href="<?= $this->url->href('ExportController', 'index', ['plugin' => 'Vault']) ?>" data-vault-link="export"><i class="fa fa-download" aria-hidden="true"></i> <?= t('Export') ?></a></li>
         <li><a class="btn" href="<?= $this->url->href('SecurityController', 'index', ['plugin' => 'Vault']) ?>" data-vault-link="security"><i class="fa fa-shield" aria-hidden="true"></i> <?= t('Security') ?></a></li>
         <li><a class="btn" href="<?= $this->url->href('HardwareKeyController', 'index', ['plugin' => 'Vault']) ?>" data-vault-link="hwkeys"><i class="fa fa-key" aria-hidden="true"></i> <?= t('Keys') ?></a></li>
+        <?php if (! empty($devices_enabled)): ?>
+        <li><a class="btn" href="<?= $this->url->href('VaultDeviceController', 'index', ['plugin' => 'Vault']) ?>" data-vault-link="devices"><i class="fa fa-laptop" aria-hidden="true"></i> <?= t('Devices') ?></a></li>
+        <?php endif ?>
         <?php if (! empty($agents_available)): ?>
         <li><a class="btn" href="<?= $this->url->href('VaultAgentController', 'index', ['plugin' => 'Vault']) ?>" data-vault-link="agents"><i class="fa fa-android" aria-hidden="true"></i> <?= t('Agents') ?></a></li>
         <?php endif ?>

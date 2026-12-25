@@ -52,8 +52,8 @@ class SettingsContractTest extends Base
             $headings($page->querySelectorAll('[data-slot="settings-section"][data-variant="extra"] > header > h3')));
         $this->assertCount(4, $page->querySelectorAll('[data-variant="extra"] [data-part="extra-tag"]'));
 
-        $widths = ['lg', '', 'xs', 'sm', 'xs', 'xs', 'xs', 'full', 'xs', 'xs'];
-        $this->assertCount(10, $form->querySelectorAll('[data-slot="setting"]'));
+        $widths = ['lg', '', 'xs', 'sm', 'xs', 'xs', 'xs', '', 'full', 'xs', 'xs'];
+        $this->assertCount(11, $form->querySelectorAll('[data-slot="setting"]'));
         foreach (array_combine(VaultSettingsController::FIELDS, $widths) as $field => $width) {
             $input = $form->querySelector('[name="'.$field.'"]:not([type="hidden"])');
             $this->assertNotNull($input, $field);

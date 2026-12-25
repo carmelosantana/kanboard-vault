@@ -56,16 +56,23 @@ class ObjectStore extends Base
         return Encoding::enc($type, self::CRYPTO_V, $id, $ownerId, $keyEpoch);
     }
 
+    // An object's name to its owner's devices: a KeePass UUID, 32 lowercase hex characters, unique per owner.
+    public static function newUuid(): string
+    {
+        return bin2hex(random_bytes(16));
+    }
+
+    // $uuid: chosen by a device that already has the group; random otherwise.
     // $kind is 'normal', or AgentVault::KIND for an agent's Agent-created group, which AgentVault creates: set on insert,
     // so the group is sealed to the agent that owns it (RecipientResolver counts an agent's ownership only there).
-    public function createGroup(int $actorId, ?int $parentId, #[\SensitiveParameter] array $payload, string $kind = 'normal'): int
+    public function createGroup(int $actorId, ?int $parentId, #[\SensitiveParameter] array $payload, string $kind = 'normal', ?string $uuid = null): int
     {
         if (! in_array($kind, ['normal', AgentVault::KIND], true)) {
             throw new InvalidArgumentException('Vault: unknown group kind');
         }
         $json = EntryPayload::encode(EntryPayload::validateGroup($payload));
         try {
-            return $this->lock()->exclusive(function () use ($actorId, $parentId, $json, $kind): int {
+            return $this->lock()->exclusive(function () use ($actorId, $parentId, $json, $kind, $uuid): int {
                 $db = $this->vdb();
                 $this->requirePrincipal($db, $actorId);
                 // M1: a just-disabled agent's grants go first, so the new object is never sealed to it.
@@ -79,6 +86,7 @@ class ObjectStore extends Base
                     'owner_id' => $actorId,
                     'parent_id' => $parentId,
                     'kind' => $kind,
+                    'uuid' => $uuid ?? self::newUuid(),
                     'key_epoch' => 1,
                     'nonce' => '',
                     'ciphertext' => '',
@@ -97,17 +105,17 @@ class ObjectStore extends Base
     }
 
     // The new entry is owned by the group's owner (spec: entries added to a shared group belong to it).
-    public function createEntry(int $actorId, int $groupId, #[\SensitiveParameter] array $payload): int
+    public function createEntry(int $actorId, int $groupId, #[\SensitiveParameter] array $payload, ?string $uuid = null): int
     {
         $json = EntryPayload::encode(EntryPayload::validate($payload));
         try {
-            return $this->lock()->exclusive(function () use ($actorId, $groupId, $json): int {
+            return $this->lock()->exclusive(function () use ($actorId, $groupId, $json, $uuid): int {
                 $db = $this->vdb();
                 $this->requirePrincipal($db, $actorId);
                 (new Purger($this->container))->sweepDisabledAgents($this->now());
                 $this->requirePermission('group', $groupId, $actorId, self::CAN_EDIT);
                 $this->grants()->reconcileExpired('group', $groupId);
-                $id = $this->insertEntry($db, $groupId, $actorId, $json);
+                $id = $this->insertEntry($db, $groupId, $actorId, $json, null, $uuid);
                 $this->audit('create', $actorId, 'entry', $id);
                 return $id;
             });
@@ -132,7 +140,7 @@ class ObjectStore extends Base
         }
     }
 
-    private function insertEntry(VaultDb $db, int $groupId, ?int $actorId, #[\SensitiveParameter] string $json, ?callable $grantServer = null): int
+    private function insertEntry(VaultDb $db, int $groupId, ?int $actorId, #[\SensitiveParameter] string $json, ?callable $grantServer = null, ?string $uuid = null): int
     {
         $group = $this->fetchObject($db, 'group', $groupId) ?? throw new VaultException('not_found');
         $ownerId = (int) $group['owner_id'];
@@ -141,6 +149,7 @@ class ObjectStore extends Base
             'group_id' => $groupId,
             'owner_id' => $ownerId,
             'created_by' => $actorId,
+            'uuid' => $uuid ?? self::newUuid(),
             'server_created' => $actorId === null ? 1 : 0,
             'version' => 1,
             'key_epoch' => 1,
@@ -780,6 +789,7 @@ class ObjectStore extends Base
     /** @param list<int> $ids */
     private function purgeRefs(VaultDb $db, string $type, array $ids): void
     {
+        (new DeviceKeys($this->container, $this->clock))->bury($db, $type, $ids);
         foreach (array_chunk($ids, self::CHUNK) as $chunk) {
             $in = RecipientResolver::marks($chunk);
             $params = array_merge([$type], $chunk);

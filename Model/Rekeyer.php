@@ -167,11 +167,19 @@ class Rekeyer extends Base
         try {
             // Phase 2 (versions) hooks in here: every kept version of the entry is re-encrypted the same way, under the
             // fresh DEK and the new owner's AD, in this transaction.
-            $this->writeFresh($db, 'entry', $row, $json, $newOwnerId, ['owner_id' => $newOwnerId, 'group_id' => $newGroupId], null);
+            $this->writeFresh($db, 'entry', $row, $json, $newOwnerId, ['owner_id' => $newOwnerId, 'group_id' => $newGroupId, 'uuid' => ObjectStore::newUuid()], null);
             return true;
         } finally {
             sodium_memzero($json);
         }
+    }
+
+    // A device's edit, inside the caller's exclusive lock: the whole new payload under a fresh DEK in $groupId, sealed to
+    // the recipients effective there. The old DEK is never needed, so this works while the vault is locked and also
+    // settles a queued re-key or an old key generation. The caller has checked the version and the groups.
+    public function replaceEntry(VaultDb $db, array $row, #[\SensitiveParameter] string $json, int $groupId): void
+    {
+        $this->writeFresh($db, 'entry', $row, $json, (int) $row['owner_id'], ['group_id' => $groupId, 'version' => (int) $row['version'] + 1, 'updated_at' => $this->now()], null);
     }
 
     // The object's payload JSON, opened as the holder at the row's key_epoch under its owner's AD, or null when the
@@ -204,7 +212,7 @@ class Rekeyer extends Base
     // Seals $json under a fresh DEK at key_epoch + 1 with $ownerId in the AD and writes it (with $set's columns) if the
     // row is still at its epoch, then replaces every key row by the fresh DEK sealed to $recipients (null: the effective
     // recipients once written) and dequeues the object. Wipes the DEK.
-    /** @param array<string,int> $set @param list<int>|null $recipients */
+    /** @param array<string,int|string> $set @param list<int>|null $recipients */
     private function writeFresh(VaultDb $db, string $type, array $row, #[\SensitiveParameter] string $json, int $ownerId, array $set, ?array $recipients): void
     {
         $id = (int) $row['id'];
@@ -223,6 +231,7 @@ class Rekeyer extends Base
             }
             $recipients ??= array_keys($this->resolver()->effective($type, $id, $this->now()));
             $db->execute('DELETE FROM vault_keys WHERE object_type = ? AND object_id = ?', [$type, $id]);
+            $this->deviceKeys()->drop($db, $type, [$id]);
             $this->sealTo($db, $type, $id, $epoch + 1, $new, $recipients, false, true);
             $this->dequeue($db, $type, $id);
         } finally {
@@ -268,6 +277,8 @@ class Rekeyer extends Base
                 ], null);
             }
         }
+        // Every DEK is sealed here, so this is the one place the owner's paired devices get theirs.
+        $this->deviceKeys()->seal($db, $type, $id, $keyEpoch, $dek);
     }
 
     // The public keys a DEK for this principal is sealed to, with their key_gen, newest first: the current key,
@@ -445,6 +456,11 @@ class Rekeyer extends Base
     private function dequeue(VaultDb $db, string $type, int $id): void
     {
         $db->execute('DELETE FROM vault_rekey_queue WHERE object_type = ? AND object_id = ?', [$type, $id]);
+    }
+
+    private function deviceKeys(): DeviceKeys
+    {
+        return new DeviceKeys($this->container, $this->clock);
     }
 
     private function resolver(): RecipientResolver

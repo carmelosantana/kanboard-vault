@@ -43,6 +43,7 @@ class VaultSettingsController extends BaseVaultController
         'vault_reveal_limit',
         'vault_agent_cap_max',
         'vault_audit_retention_days',
+        'vault_devices_enabled',
         'vault_trusted_proxy_cidrs',
         'vault_server_rate_max',
         'vault_server_burst_max',

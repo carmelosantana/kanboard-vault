@@ -235,6 +235,7 @@ abstract class BaseVaultController extends BaseController
         $endpoints += ['import_start' => $url('start', 'ImportController'), 'import_batch' => $url('batch', 'ImportController')];
         $endpoints['export'] = $url('export', 'ExportController');
         $endpoints += ['agent_enrol' => $url('enrol', 'VaultAgentController'), 'agent_reenrol' => $url('reenrol', 'VaultAgentController'), 'agent_cap' => $url('cap', 'VaultAgentController')];
+        $endpoints += ['device_start' => $url('start', 'VaultDeviceController'), 'device_approve' => $url('approve', 'VaultDeviceController'), 'device_groups' => $url('groupsSave', 'VaultDeviceController'), 'device_revoke' => $url('revoke', 'VaultDeviceController')];
         return [
             'csrf' => $this->token->getReusableCSRFToken(),
             'endpoints' => $endpoints,
@@ -305,6 +306,14 @@ abstract class BaseVaultController extends BaseController
             'hw_assertion_required' => t('Touch one of your hardware keys to confirm.'),
             'server_off' => t('Server sharing is off. An administrator can turn it on in Settings → Vault.'),
             'server_key_unavailable' => t('The Server key file is missing or not safe to use. See the deployment checks.'),
+            'devices_off' => t('Paired devices are off. An administrator can turn them on in Settings → Vault.'),
+            'device_limit' => t('You have the most devices allowed. Remove one first.'),
+            'device_changed' => t('This is not the key you were shown. Remove the device and pair it again.'),
+            'device_groups_needed' => t('Choose at least one group.'),
+            'device_added' => t('Device paired.'),
+            'device_changed_ok' => t('Saved. The device sees the change at its next sync.'),
+            'device_removed' => t('Device removed. It keeps what it already downloaded, so change the passwords you think are exposed.'),
+            'confirm_device_revoke' => t('Remove this device? It stops syncing at once, and keeps what it already downloaded.'),
             'hw_unsupported' => t('This browser can\'t use hardware keys.'),
             'hw_prf_unsupported' => t('This key can\'t be used: it doesn\'t support the PRF extension.'),
             'hw_cancelled' => t('The hardware key request was cancelled or timed out.'),

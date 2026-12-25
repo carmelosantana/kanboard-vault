@@ -324,6 +324,68 @@
     user-select: all;
 }
 
+.vault-devices {
+    margin: 0 0 1.25rem;
+    padding: 0;
+    list-style: none;
+}
+
+.vault-device {
+    max-width: 40rem;
+    margin-bottom: .75rem;
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--border, #ddd);
+    border-radius: var(--radius, 6px);
+    background: var(--card, #fff);
+}
+
+.vault-device-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: .25rem 1rem;
+}
+
+.vault-device-head h4 {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.vault-fingerprint,
+.vault-pair-link {
+    font-family: var(--font-mono, monospace);
+    overflow-wrap: anywhere;
+    user-select: all;
+}
+
+.vault-fingerprint {
+    font-size: 1.15rem;
+    letter-spacing: .05em;
+}
+
+.vault-device-groups {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    gap: .35rem 1rem;
+    align-items: center;
+    margin: .75rem 0;
+}
+
+.vault-device-groups label {
+    margin: 0;
+    font-weight: 400;
+    overflow-wrap: anywhere;
+}
+
+/* Specific enough to beat .vault-device-groups label. */
+.vault-device-groups .vault-depth-1 { padding-left: 1rem; }
+.vault-device-groups .vault-depth-2 { padding-left: 2rem; }
+.vault-device-groups .vault-depth-3 { padding-left: 3rem; }
+.vault-device-groups .vault-depth-4 { padding-left: 4rem; }
+.vault-device-groups .vault-depth-5 { padding-left: 5rem; }
+.vault-device-groups .vault-depth-6 { padding-left: 6rem; }
+
 .vault-status.vault-ok {
     color: var(--success, #2e7d32);
 }

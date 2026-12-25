@@ -1,7 +1,7 @@
 <?php
 namespace Kanboard\Plugin\Vault\Schema;
 
-const VERSION = 7;
+const VERSION = 8;
 
 // Binary values are base64 TEXT; timestamps are Unix seconds.
 // Ownership references to users(id) cascade; provenance columns (created_by, granted_by, audit actor/target) are SET NULL.
@@ -324,6 +324,73 @@ function version_7($pdo)
     }
 
     $pdo->exec('ALTER TABLE vault_entries ADD COLUMN server_created SMALLINT NOT NULL DEFAULT 0');
+}
+
+// Paired devices. A device is not a principal: it has its own key, the groups it was given, and an object key sealed to
+// it for each object below them. uuid names an object to its owner's devices and is unique per owner. A tombstone tells
+// one device that an object it could read was deleted. vault_audit.device_id has no foreign key, so a row outlives the
+// device.
+function version_8($pdo)
+{
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vault_devices (
+        id SERIAL PRIMARY KEY,
+        owner_id INTEGER NOT NULL,
+        name VARCHAR(100) NOT NULL,
+        public_key TEXT NOT NULL,
+        token_hash VARCHAR(64) NOT NULL,
+        state VARCHAR(16) NOT NULL CHECK (state IN ('pending', 'active', 'revoked')),
+        created_at BIGINT NOT NULL,
+        approved_at BIGINT,
+        last_seen_at BIGINT,
+        revoked_at BIGINT,
+        FOREIGN KEY(owner_id) REFERENCES vault_principals(user_id) ON DELETE CASCADE
+    )");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vault_device_groups (
+        device_id INTEGER NOT NULL,
+        group_id INTEGER NOT NULL,
+        permission VARCHAR(8) NOT NULL CHECK (permission IN ('read', 'write')),
+        PRIMARY KEY(device_id, group_id),
+        FOREIGN KEY(device_id) REFERENCES vault_devices(id) ON DELETE CASCADE,
+        FOREIGN KEY(group_id) REFERENCES vault_groups(id) ON DELETE CASCADE
+    )");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vault_device_keys (
+        object_type VARCHAR(8) NOT NULL CHECK (object_type IN ('entry', 'group')),
+        object_id INTEGER NOT NULL,
+        device_id INTEGER NOT NULL,
+        key_epoch INTEGER NOT NULL,
+        sealed_dek TEXT NOT NULL,
+        PRIMARY KEY(object_type, object_id, device_id),
+        FOREIGN KEY(device_id) REFERENCES vault_devices(id) ON DELETE CASCADE
+    )");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vault_device_tombstones (
+        device_id INTEGER NOT NULL,
+        object_type VARCHAR(8) NOT NULL CHECK (object_type IN ('entry', 'group')),
+        object_id INTEGER NOT NULL,
+        uuid VARCHAR(32) NOT NULL,
+        deleted_at BIGINT NOT NULL,
+        PRIMARY KEY(device_id, object_type, object_id),
+        FOREIGN KEY(device_id) REFERENCES vault_devices(id) ON DELETE CASCADE
+    )");
+
+    foreach (['vault_groups', 'vault_entries'] as $table) {
+        if (! has_column($pdo, $table, 'uuid')) {
+            $pdo->exec('ALTER TABLE '.$table.' ADD COLUMN uuid VARCHAR(32)');
+        }
+        fill_uuids($pdo, $table);
+        $pdo->exec('CREATE UNIQUE INDEX IF NOT EXISTS '.$table.'_uuid_idx ON '.$table.'(owner_id, uuid)');
+    }
+    if (! has_column($pdo, 'vault_audit', 'device_id')) {
+        $pdo->exec('ALTER TABLE vault_audit ADD COLUMN device_id INTEGER');
+    }
+}
+
+// Gives every row without a uuid a random one. Safe to run again.
+function fill_uuids($pdo, string $table): void
+{
+    $set = $pdo->prepare('UPDATE '.$table.' SET uuid = ? WHERE id = ? AND uuid IS NULL');
+    foreach ($pdo->query('SELECT id FROM '.$table.' WHERE uuid IS NULL')->fetchAll(\PDO::FETCH_COLUMN) as $id) {
+        $set->execute([bin2hex(random_bytes(16)), (int) $id]);
+    }
 }
 
 // The names of the FKs from $table.$column to users, in the current schema.

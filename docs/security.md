@@ -107,6 +107,33 @@ Vault keeps no version history for Server writes. Version history is planned for
 records the new version. The old version is the recorded version minus one. Audit rows contain no titles or
 credential values.
 
+### Paired devices
+
+Paired devices (off by default) let PowerBank Keys on a person's own computer read and change chosen groups while the
+vault stays locked. A device is not a principal. It has its own X-Wing key pair, made on the device, and a random
+256-bit token of which Vault stores a BLAKE2b hash. Vault seals the key of every object in the chosen groups to the
+device, with its own context label, so a device id can't stand in for a person's.
+
+| Threat | What holds |
+|---|---|
+| **A stolen backup.** | Nothing more decrypts. The backup holds the device's public key and a hash of its token. |
+| **A stolen device token without the device's key.** | It returns ciphertext and opens nothing. It can still add, change and delete entries in groups the device may change, so remove the device. |
+| **A stolen, unlocked computer.** | Everything in the device's groups is exposed, and nothing outside them. Removing a device works while the vault is locked. It stops the token at once and re-keys what the device could read, at once or at the owner's next unlock. |
+| **Someone pairs a device of their own.** | A code works once, for 10 minutes, and only fetches approval. The person compares an 80-bit fingerprint, and approving asks for the vault passphrase again and a hardware-key touch for a person who has keys. The approval names the full hash of the key that was shown. The person is emailed. |
+| **A device widening who can read something.** | It can't share, and it can't move an entry into a group that anyone new could read (`human_only`). It can't rename, move or delete a group, or delete an entry shared with Server. An entry it adds to a shared group does reach that group's readers, and the page says so. |
+| **A faulty or hostile client.** | Every write is checked for its shape and sealed by Vault, so a device can't store broken ciphertext and block a key rotation. Deletes are capped at 50 at once and 20 an hour. |
+
+What paired devices do not defend against:
+
+- **A compromised server.** A device's reads stay sealed, but its writes reach the server as plaintext over HTTPS, as the
+  browser's own forms do.
+- **What a device already downloaded.** Removing it can't take that back. Change the passwords you think are exposed.
+- **Hardware keys after pairing.** A paired device needs no touch to sync, also when the administrator requires
+  hardware keys. Leave the setting off if that is not acceptable.
+- **A restored server.** Vault has no rollback protection. PowerBank Keys stops and asks when versions go backwards.
+
+A passphrase change or a key rotation keeps the devices. A recovery removes them, as it removes hardware keys.
+
 ### MCP
 
 **No MCP tool reveals, stores or lists a secret, in any profile, with any token scope or approval.** The two tools Vault
@@ -141,6 +168,9 @@ These are stored in plaintext, by design:
 - per audit action: actor ids, target user ids, object types and ids, one-time-link id hashes, truncated IPs, browser
   and OS family, and counts (objects rotated, imported or exported, objects behind a refused agent enrolment,
   aggregated rate-limit refusals);
+- with paired devices: each device's name, state and pairing, last-seen and removal times, the groups it may reach and
+  whether it may change them, which objects are sealed to it, a random UUID for each entry and group, the UUID and time
+  of deleted objects a device could read (kept 400 days), and the device id on audit rows;
 - with Server sharing: consumer names (on target, share, read, create and write actions), field names (top-level names in plaintext,
   custom field names (as MACs): keyed hashes under a key sealed to Server), rates, read times (each `server_read`
   row's time), entry versions, job refs, correlation ids, refusal reasons and counts (on `server_read_denied` and the

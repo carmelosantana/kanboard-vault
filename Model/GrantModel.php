@@ -373,10 +373,27 @@ class GrantModel extends Base
                 $after = $resolver->effective($t, $oid, $now, $row);
                 $this->sealMissing($db, $t, $oid, $ownerId, $ownerSk, $row, $after, false);
                 $this->dropLosers($db, $t, $row, $after, array_keys($before[$t.':'.$oid]));
+                if ($this->deviceKeys()->dropUncovered($db, $t, $row)) {
+                    $this->rekeyer()->enqueue($db, $t, $oid, (int) $row['key_epoch']);
+                }
             }
             // The audit table has no move action; a move changes the object's placement, so it is an update.
             AuditModel::of($this->container, $this->clock)->record('update', ['actor_user_id' => $ownerId, 'object_type' => $type, 'object_id' => $id]);
         });
+    }
+
+    // For a device's new or changed groups (DeviceVault), in the caller's exclusive transaction: one object the owner can
+    // open gets a current key row for everyone, devices included, who should have one; one a device lost is re-keyed.
+    public function settleDevices(VaultDb $db, string $type, int $id, int $ownerId, #[\SensitiveParameter] string $ownerSk): void
+    {
+        $row = $this->resolver()->object($type, $id);
+        if ($row === null) {
+            return;
+        }
+        if ($this->deviceKeys()->dropUncovered($db, $type, $row)) {
+            $this->rekeyer()->enqueue($db, $type, $id, (int) $row['key_epoch']);
+        }
+        $this->sealMissing($db, $type, $id, $ownerId, $ownerSk);
     }
 
     // Deletes the key rows of everyone who holds one (or is in $alsoCheck) but is not in $after, and queues the
@@ -595,6 +612,11 @@ class GrantModel extends Base
         if (! isset(RecipientResolver::TABLES[$type])) {
             throw new InvalidArgumentException('Vault: unknown object type');
         }
+    }
+
+    private function deviceKeys(): DeviceKeys
+    {
+        return new DeviceKeys($this->container, $this->clock);
     }
 
     private function resolver(): RecipientResolver

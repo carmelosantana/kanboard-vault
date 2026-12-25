@@ -26,6 +26,15 @@ final class Sealer
         return $dek;
     }
 
+    // For a paired device: its own label, so a device id can never stand in for a principal id.
+    public static function sealDeviceDek(#[\SensitiveParameter] string $dek, string $objectType, int $objectId, int $keyEpoch, int $deviceId, string $pk): string
+    {
+        if (strlen($dek) !== self::DEK_BYTES) {
+            throw new CryptoException('dek: bad length');
+        }
+        return XWingEnvelope::seal($dek, $pk, 'devdek', $objectType, $objectId, $keyEpoch, $deviceId);
+    }
+
     public static function sealFieldMacKey(#[\SensitiveParameter] string $key, int $principalId, string $pk): string
     {
         if (strlen($key) !== self::FIELD_MAC_KEY_BYTES) {

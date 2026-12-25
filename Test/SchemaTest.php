@@ -119,6 +119,39 @@ class SchemaTest extends Base
         $this->assertSame([0, 0], array_map('intval', $db->table('vault_entries')->asc('id')->findAllByColumn('server_created')));
     }
 
+    // v8 names every object that was there, once: a second run keeps the names, and two owners may hold the same one.
+    public function testVersion8NamesExistingObjectsOnce(): void
+    {
+        $db = $this->container['db'];
+        $pdo = $db->getConnection();
+        require_once __DIR__.'/../Schema/'.match ($pdo->getAttribute(\PDO::ATTR_DRIVER_NAME)) {
+            'mysql' => 'Mysql',
+            'pgsql' => 'Postgres',
+            default => 'Sqlite',
+        }.'.php';
+        for ($v = 1; $v <= 7; $v++) {
+            call_user_func('Kanboard\Plugin\Vault\Schema\version_'.$v, $pdo);
+        }
+        foreach (['vault_principals', 'vault_groups', 'vault_entries', 'vault_entries'] as $table) {
+            $this->assertTrue($db->table($table)->insert(self::ROWS[$table]));
+        }
+        \Kanboard\Plugin\Vault\Schema\version_8($pdo);
+        $names = $db->table('vault_entries')->asc('id')->findAllByColumn('uuid');
+        $this->assertCount(2, array_unique($names));
+        $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/D', $names[0]);
+        \Kanboard\Plugin\Vault\Schema\version_8($pdo);
+        $this->assertSame($names, $db->table('vault_entries')->asc('id')->findAllByColumn('uuid'));
+
+        $refused = false;
+        try {
+            $refused = ! @$db->table('vault_entries')->insert(['uuid' => $names[0]] + self::ROWS['vault_entries']);
+        } catch (\Throwable) {
+            $refused = true;
+        }
+        $this->assertTrue($refused, 'a uuid is unique for its owner');
+        $this->assertContains('device_id', vault_test_columns($pdo, 'vault_audit'));
+    }
+
     public function testVaultMetaSeedIsIdempotent(): void
     {
         $this->migrate();
@@ -153,7 +186,7 @@ class SchemaTest extends Base
 
         $src = file_get_contents(__DIR__.'/../Schema/Sqlite.php');
         $this->assertSame(0, preg_match('/\bid INTEGER PRIMARY KEY,/', $src), 'every SQLite surrogate key is AUTOINCREMENT');
-        $this->assertSame(15, substr_count($src, 'id INTEGER PRIMARY KEY AUTOINCREMENT'), 'v1 tables, the v2, v3 and v5 rebuilds and the v6 Server target table');
+        $this->assertSame(16, substr_count($src, 'id INTEGER PRIMARY KEY AUTOINCREMENT'), 'v1 tables, the v2, v3 and v5 rebuilds the v6 Server target table and the v8 devices');
     }
 
     // R26: deleting a user no longer deletes the principal (the purge must first turn its grants and key rows into
@@ -259,8 +292,8 @@ class SchemaTest extends Base
         $tables = array_merge(['vault_meta'], array_keys(self::ROWS));
         foreach (['Sqlite', 'Mysql', 'Postgres'] as $d) {
             $src = file_get_contents(__DIR__."/../Schema/$d.php");
-            $this->assertStringContainsString('const VERSION = 7;', $src, $d);
-            $this->assertStringContainsString('function version_7($pdo)', $src, $d);
+            $this->assertStringContainsString('const VERSION = 8;', $src, $d);
+            $this->assertStringContainsString('function version_8($pdo)', $src, $d);
             $this->assertStringContainsString('function version_6($pdo)', $src, $d);
             $this->assertStringContainsString('function version_1($pdo)', $src, $d);
             $this->assertStringContainsString('function version_2($pdo)', $src, $d);
@@ -541,7 +574,7 @@ class SchemaTest extends Base
         $handler = new \Kanboard\Core\Plugin\SchemaHandler($this->container);
         $this->assertSame(0, $handler->getSchemaVersion('Vault'));
         $handler->migrateSchema('Vault');
-        $this->assertSame(7, $handler->getSchemaVersion('Vault'));
+        $this->assertSame(8, $handler->getSchemaVersion('Vault'));
 
         $this->assertSame($user, (int) $pdo->query('SELECT live_user_id FROM vault_principals')->fetchColumn());
         foreach (['org_pk', 'last_purge_at'] as $c) {

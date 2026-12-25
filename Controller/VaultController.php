@@ -2,6 +2,7 @@
 namespace Kanboard\Plugin\Vault\Controller;
 
 use Kanboard\Plugin\Vault\Model\AgentRoster;
+use Kanboard\Plugin\Vault\Model\DeviceVault;
 use Kanboard\Plugin\Vault\Model\RecoveryService;
 use Kanboard\Plugin\Vault\Model\RotationService;
 use Kanboard\Plugin\Vault\Model\UnlockService;
@@ -72,6 +73,7 @@ class VaultController extends BaseVaultController
                     $params['hw_rotate'] = $this->hardwareKeys()->rotationQueued($userId);
                     $params['failed_attempts'] = $this->principals()->failedAttemptsSinceLastUnlock($userId);
                     $params['agents_available'] = AgentRoster::of($this->container)->available();
+                    $params['devices_enabled'] = DeviceVault::of($this->container)->enabled();
                     $max = (int) (new VaultSettings($this->container))->get('vault_share_max_expiry');
                     $params['share_expiries'] = array_keys(array_filter(ShareModel::EXPIRIES, static fn (int $s): bool => $s <= $max));
                 }

@@ -117,6 +117,13 @@ class Notifier extends Base
             t('The agent %s was given a new vault key, so what you shared with it was unshared. Share it again if the agent still needs it.', $this->username($agentId)));
     }
 
+    // To a person whose vault a new device may now read (DeviceVault::approve).
+    public function devicePaired(int $userId): bool
+    {
+        return $this->notice($userId, t('Vault: a device was paired with your vault'),
+            t('A device was paired with your vault and can read the groups that were chosen for it. If this wasn\'t you, remove it under Vault → Devices and change your vault passphrase.'));
+    }
+
     // To an entry's owner, after the first Server read of it by $consumer (ServerSecrets, after the read commits).
     public function serverFirstRead(int $ownerUserId, string $consumer, int $entryId): bool
     {

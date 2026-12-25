@@ -25,6 +25,8 @@ class AuditModel extends Base
 {
     private const SESSION = ['actor_user_id', 'ip_trunc', 'ua_family'];
     private const OBJECT = ['actor_user_id', 'object_type', 'object_id'];
+    // What a paired device can also do for its owner; device_id is empty when the person did it.
+    private const OBJECT_WRITE = [...self::OBJECT, 'device_id'];
     // Spec amendment (Server): a consumer's read, a grant or revoke to Server, and a refused admin action.
     private const SERVER_READ = ['object_type', 'object_id', 'field_name', 'entry_version', 'consumer', 'job_ref', 'correlation_id'];
     private const SERVER_GRANT = ['actor_user_id', 'object_type', 'object_id', 'consumers', 'fields', 'correlation_id'];
@@ -43,9 +45,9 @@ class AuditModel extends Base
         'recovery_used' => self::SESSION,
         'hw_signcount' => self::SESSION,
         'read' => ['actor_user_id', 'object_type', 'object_id', 'ip_trunc'],
-        'create' => self::OBJECT,
-        'update' => self::OBJECT,
-        'delete' => self::OBJECT,
+        'create' => self::OBJECT_WRITE,
+        'update' => self::OBJECT_WRITE,
+        'delete' => self::OBJECT_WRITE,
         'rekey' => self::OBJECT,
         'grant' => [...self::OBJECT, 'target_user_id'],
         'revoke' => [...self::OBJECT, 'target_user_id'],
@@ -58,6 +60,12 @@ class AuditModel extends Base
         'share_expire' => ['target_user_id', 'share_hash'],
         'rate_limited' => ['target_user_id', 'ip_trunc', 'count'],
         'bad_vault_key' => ['actor_user_id', 'ip_trunc'],
+        // Paired devices: approved, given other groups, revoked; how many entries one answer held; a wrong token.
+        'device_add' => ['actor_user_id', 'device_id'],
+        'device_change' => ['actor_user_id', 'device_id'],
+        'device_revoke' => ['actor_user_id', 'device_id'],
+        'device_sync' => ['actor_user_id', 'device_id', 'count'],
+        'bad_device_token' => ['target_user_id', 'device_id', 'ip_trunc'],
         'org_recovery' => ['target_user_id'],
         'policy_change' => ['actor_user_id'],
         // R37 (spec addendum at T25): an object the rotation sweep keeps for an integrity fault, so it is
@@ -92,7 +100,7 @@ class AuditModel extends Base
     ];
     // The columns an action may fill; id, created_at, action, actor_kind and via are on every row.
     public const COLUMNS = ['actor_user_id', 'object_type', 'object_id', 'share_hash', 'target_user_id', 'ip_trunc', 'ua_family', 'count',
-        'consumer', 'field_name', 'entry_version', 'job_ref', 'correlation_id', 'reason', 'consumers', 'fields', 'old_owner_id', 'new_owner_id', 'key_epoch'];
+        'consumer', 'field_name', 'entry_version', 'job_ref', 'correlation_id', 'reason', 'consumers', 'fields', 'old_owner_id', 'new_owner_id', 'key_epoch', 'device_id'];
     // A denied row's reason: a consumer read's refusal, or a grant, revoke, claim or destroy refused (requirement 18:
     // every refusal writes its row; a code not listed here is recorded as 'failed' by deniedReason, never dropped).
     public const REASONS = [...ServiceSecretException::REASONS, 'not_allowed', 'not_enrolled',
@@ -107,8 +115,9 @@ class AuditModel extends Base
     public const ADMIN_ACTIONS = ['policy_change', 'org_recovery', 'orphan_quarantine', 'orphan_claim', 'orphan_claim_denied',
         'orphan_destroy', 'orphan_destroy_denied'];
     // Actions whose target_user_id is the viewer's own share or rate-limit bucket ("the share is theirs").
-    private const TARGET_OWNS = ['share_reveal', 'share_expire', 'rate_limited'];
+    private const TARGET_OWNS = ['share_reveal', 'share_expire', 'rate_limited', 'bad_device_token'];
     public const PAGE_LIMIT = 200;
+    private const DEVICE = 'vaultAuditDevice';
 
     // T10 carry, pinned to T17's formats: share_hash is ShareModel::idHash (64 lowercase hex), so a raw share id or
     // burn capability (32 hex) or a share key can never be recorded; ip_trunc is exactly ClientIp::truncate's output;
@@ -144,6 +153,17 @@ class AuditModel extends Base
     public static function deniedReason(string $code): string
     {
         return in_array($code, self::REASONS, true) ? $code : 'failed';
+    }
+
+    // Runs $fn as a paired device: every row written inside names the device and has via = api, whichever service writes it.
+    public static function asDevice($container, int $deviceId, callable $fn): mixed
+    {
+        $container[self::DEVICE] = $deviceId;
+        try {
+            return $fn();
+        } finally {
+            unset($container[self::DEVICE]);
+        }
     }
 
     public function record(string $action, array $cols): void
@@ -239,6 +259,12 @@ class AuditModel extends Base
         }
         $context = ['actor_kind' => $cols['actor_kind'] ?? null, 'via' => $cols['via'] ?? null];
         unset($cols['actor_kind'], $cols['via']);
+        if (isset($this->container[self::DEVICE])) {
+            $context['via'] ??= 'api';
+            if (in_array('device_id', self::ALLOW[$action], true)) {
+                $cols['device_id'] ??= (int) $this->container[self::DEVICE];
+            }
+        }
         $row = ['created_at' => $this->now(), 'action' => $action];
         foreach (array_keys($cols) as $column) {
             if (! in_array($column, self::COLUMNS, true)) {
@@ -279,7 +305,7 @@ class AuditModel extends Base
             return;
         }
         $ok = match ($column) {
-            'actor_user_id', 'object_id', 'target_user_id', 'old_owner_id', 'new_owner_id' => is_int($value) && $value > 0,
+            'actor_user_id', 'object_id', 'target_user_id', 'old_owner_id', 'new_owner_id', 'device_id' => is_int($value) && $value > 0,
             'count' => is_int($value) && $value >= 0,
             'entry_version', 'key_epoch' => is_int($value) && $value >= 1,
             'consumer' => ServerGrant::validConsumer($value),
@@ -338,7 +364,7 @@ class AuditModel extends Base
 
     private static function typed(array $row): array
     {
-        foreach (['id', 'created_at', 'actor_user_id', 'object_id', 'target_user_id', 'count', 'entry_version', 'old_owner_id', 'new_owner_id', 'key_epoch'] as $c) {
+        foreach (['id', 'created_at', 'actor_user_id', 'object_id', 'target_user_id', 'count', 'entry_version', 'old_owner_id', 'new_owner_id', 'key_epoch', 'device_id'] as $c) {
             if ($row[$c] !== null) {
                 $row[$c] = (int) $row[$c];
             }
