@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.1.0 — 2026-12-25
 
 - Paired devices: PowerBank Keys on a person's computer can keep chosen groups in step with their vault while the vault
   stays locked. Off until an administrator turns it on. Pairing needs the vault passphrase, and a hardware-key touch for
