@@ -842,7 +842,7 @@ class RotationTest extends Base
         for ($i = 0; $i < 3; $i++) {
             $this->assertVaultError('unlock_failed', fn () => $this->rotation()->requestManual($this->alice, $sk1, 'not the right passphrase', self::IP));
         }
-        $this->assertSame(3, $this->countRows("SELECT CAST(tokens AS INTEGER) FROM vault_rate WHERE bucket = 'unlock:streak:".$this->alice."'"));
+        $this->assertSame(3, (int) $this->row('SELECT tokens FROM vault_rate WHERE bucket = ?', ['unlock:streak:'.$this->alice])['tokens']);
         $this->assertSame(1, $this->countRows("SELECT COUNT(*) FROM vault_rate WHERE bucket = ?", [UnlockService::userBucket($this->alice)]));
         $ipBefore = (float) $this->row('SELECT tokens FROM vault_rate WHERE bucket = ?', [UnlockService::ipBucket(self::IP)])['tokens'];
 
