@@ -367,3 +367,18 @@ test('vault-export.js has no eval, inline HTML, storage or logging', () => {
   const src = readFileSync(path('Assets/js/vault-export.js'), 'utf8').replace(/^\s*(\/\/|\*|\/\*).*$/gm, '');
   assert.doesNotMatch(src, /eval\(|new Function|WebAssembly|innerHTML|outerHTML|insertAdjacentHTML|localStorage|sessionStorage|indexedDB|console\.|fetch\(|location/);
 });
+
+// A program that has the entry already (a paired device) then sees the same entry in the file, not a second one.
+test('an entry keeps its id in the file; a missing, broken or repeated one gets a random id', async () => {
+  const { exporter, vault, kdbxweb } = loadKdbxPage({ importer: true, exporter: true });
+  const id = '00112233445566778899aabbccddeeff';
+  const data = { ok: true, skipped: 0, groups: [{ id: 1, parent_id: null, name: 'G', shared: false }], entries: [
+    entry(1, { title: 'kept', uuid: id }), entry(1, { title: 'twice', uuid: id }), entry(1, { title: 'broken', uuid: 'zz' }), entry(1, { title: 'none' }), entry(1, { title: 'zero', uuid: '0'.repeat(32) }),
+  ] };
+  const db = await vault.load(await exporter.build(data, PASSWORD), PASSWORD);
+  const ids = db.getDefaultGroup().groups[0].entries.map((e) => Buffer.from(e.uuid.id, 'base64').toString('hex'));
+  assert.equal(ids[0], id);
+  assert.equal(new Set(ids).size, 5);
+  assert.ok(!ids.includes('0'.repeat(32)));
+  assert.ok(ids.every((x) => /^[0-9a-f]{32}$/.test(x)));
+});

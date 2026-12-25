@@ -338,6 +338,8 @@ class ExportControllerTest extends Base
             ['id' => $sub, 'parent_id' => $g, 'name' => 'Sub ✓', 'shared' => false],
         ], $own['groups']);
         foreach (self::byTitle($own) as $title => $e) {
+            $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $e['uuid'], "$title: the id its devices know it by");
+            unset($e['uuid']);
             $this->assertSame(['group_id' => $title === 'alice top' ? $g : $sub] + EntryPayload::validate(self::payload($title)), $e, "$title: field for field");
         }
         $this->assertSame(2, (int) $this->auditRows('export')[0]['count']);
@@ -351,7 +353,7 @@ class ExportControllerTest extends Base
             $this->assertCount(4, $all['groups'], 'neither Bob only nor Expired');
             $this->assertSame($shared, self::byTitle($all)['bob in shared group']['group_id']);
             $this->assertNull(self::byTitle($all)['bob shared alone']['group_id'], 'shared on its own: no group');
-            $this->assertSame(EntryPayload::validate(self::payload('bob shared alone')), array_diff_key(self::byTitle($all)['bob shared alone'], ['group_id' => 1]));
+            $this->assertSame(EntryPayload::validate(self::payload('bob shared alone')), array_diff_key(self::byTitle($all)['bob shared alone'], ['group_id' => 1, 'uuid' => 1]));
         }
         $off = $this->export(['passphrase' => Fixtures::PASSPHRASE, 'include_shared' => '0'])->json_();
         $this->assertSame(['alice nested', 'alice top'], array_keys(self::byTitle($off)), 'include_shared=0');

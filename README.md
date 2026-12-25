@@ -449,8 +449,8 @@ Both run in your browser. Import reads KDBX 3.1 and 4. It refuses files over 50 
 Twofish, and YubiKey challenge-response databases (save a copy without the YubiKey in KeePassXC, import that, then
 delete it). Attachments, history, custom icons and auto-type are skipped and counted in the import report.
 
-Export writes KDBX 4.0 (Argon2id, 64 MiB, 8 iterations, 2 lanes; ChaCha20) under a password you choose. A few values
-change on the way out:
+Export writes KDBX 4.0 (Argon2id, 64 MiB, 8 iterations, 2 lanes; ChaCha20) under a password you choose. An
+entry keeps the same id in every export. A few values change on the way out:
 
 - U+FFFE and U+FFFF, which XML can't carry, become U+FFFD. In group names, field names and tags, other control
   characters (except tab and LF) become U+FFFD too.

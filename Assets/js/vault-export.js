@@ -121,8 +121,15 @@
     });
   }
 
-  function writeEntry(kdbxweb, db, group, e) {
+  // used: the ids that are in the file already. An id must be unique in it.
+  function writeEntry(kdbxweb, db, group, e, used) {
     var entry = db.createEntry(group);
+    if (typeof e.uuid === 'string' && /^[0-9a-f]{32}$/.test(e.uuid) && !/^0+$/.test(e.uuid) && used[e.uuid] !== true) {
+      used[e.uuid] = true;
+      entry.uuid = new kdbxweb.KdbxUuid(new win.Uint8Array(e.uuid.match(/../g).map(function (x) {
+        return parseInt(x, 16);
+      })).buffer);
+    }
     strings(e).forEach(function (s) {
       entry.fields.set(s[0], s[2] ? kdbxweb.ProtectedValue.fromString(s[1]) : s[1]);
     });
@@ -194,11 +201,12 @@
     data.groups.forEach(function (g) {
       groupOf(g.id, 0);
     });
+    var used = {};
     data.entries.forEach(function (e) {
       if (!isObj(e)) {
         throw fail('bad_input');
       }
-      writeEntry(kdbxweb, db, e.group_id === null ? sharedGroup() : groupOf(e.group_id, 0), e);
+      writeEntry(kdbxweb, db, e.group_id === null ? sharedGroup() : groupOf(e.group_id, 0), e, used);
     });
     return db;
   }

@@ -451,7 +451,7 @@ class ObjectStore extends Base
                     continue;
                 }
                 try {
-                    $entries[] = ['group_id' => $groupId] + EntryPayload::validate($this->decryptFor($db, 'entry', $row, $actorId, $sk));
+                    $entries[] = ['group_id' => $groupId, 'uuid' => (string) $row['uuid']] + EntryPayload::validate($this->decryptFor($db, 'entry', $row, $actorId, $sk));
                 } catch (VaultException) {
                     $skipped++;
                 }

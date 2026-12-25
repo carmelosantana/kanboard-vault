@@ -7,6 +7,7 @@
   people who use hardware keys. A device can be removed without unlocking.
 - Schema v8 adds `vault_devices`, `vault_device_groups`, `vault_device_keys` and `vault_device_tombstones`, a random
   `uuid` on entries and groups, and `vault_audit.device_id`. It changes no existing column and runs on upgrade.
+- An exported entry keeps its `uuid` in the KeePass file, so a program that already has it sees the same entry, not a copy.
 
 ## 2.0.1 — 2026-12-20
 
